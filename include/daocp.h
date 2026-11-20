@@ -88,9 +88,17 @@ u32 daocp_sol_memsize(daocp_dims* dims);
 void daocp_sol_memory_assign(daocp_dims* dims, daocp_sol* sol, void* memory);
 
 void daocp_solve(daocp_args* args, daocp_qp* qp, void* ws, daocp_sol* sol);
-void daocp_update_problem(
+void daocp_update_affine_terms(
     void* ws, daocp_qp* qp, f64* x0, struct blasfeo_dvec* rq,
-    f64** lbx, f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu);
+    f64** lbx, f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu
+);
+void daocp_update_problem(
+    void* ws, daocp_qp* qp,
+    f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
+    f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
+    f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,
+    u32 discard_ws
+);
 daocp_status daocp_workspace_status(void* ws);
 u32 daocp_workspace_iterations(void* ws);
 

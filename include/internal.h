@@ -127,9 +127,14 @@ void daocp_change_softening(daocp_workspace* wrk, u32 t, u32 idx, daocp_constrai
 u32 daocp_compute_chol_from_scratch(daocp_workspace* wrk, daocp_qp* qp);
 void daocp_compute_dual_linear_term(daocp_workspace* wrk, daocp_qp* qp);
 void daocp_reset_working_set(daocp_workspace* wrk);
-void daocp_update(daocp_workspace* wrk, daocp_qp* qp, 
+void daocp_internal_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp, 
     f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
     f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu);
+void daocp_internal_update_problem(daocp_workspace* wrk, daocp_qp* qp,
+    f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
+    f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
+    f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,
+    u32 discard_ws);
 
 // Riccati and lqr routines
 void daocp_solve_riccati(daocp_workspace* wrk, daocp_qp* qp);

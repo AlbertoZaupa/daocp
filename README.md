@@ -30,7 +30,7 @@ This repository implements a dual active-set solver for Quadratic Programs (QPs)
 
 The solver is a C library, with only the linear algebra backend `blasfeo` as an external dependency. At the moment the solver can be used from Python (steps below), and in C from its native API. Have a look at `examples/python/di.py` to see how to formulate and solve OCPs and use DAOCP in a Model Predictive Control setting.
 
-Our solution method is described in [this arXiv preprint](https://arxiv.org/abs/2609.33451). The underlying dual active set algorithm is heavily inspired by [DAQP](https://github.com/darnstrom/daqp).
+Our solution method is described in [this arXiv preprint](https://arxiv.org/abs/2609.33451). The underlying dual active set algorithm is heavily inspired by [DAQP](https://github.com/darnstrom/daqp). As of November 2026, DAQP's `multistage` backend implements a very similar approach to exploit OCP structure.
 
 ## Installation
 
@@ -71,6 +71,20 @@ You can install DAOCP as a module available globally for your python interpreter
 ```sh
 python -m pip install --no-build-isolation ./interfaces/python
 ```
+
+## Updating a QP in Python
+
+Use `solver.update(x0, q=None, r=None)` for an affine update. Omitted linear costs keep their current values.
+
+To replace the full QP, pass `A`, `B`, and `R` by keyword, together with the other problem data. Optional QP inputs use their constructor defaults, so include any bounds or general constraints that define the original structure.
+
+```python
+solver.update(A=A_new, B=B_new, w=w_new, Q=Q_new, R=R_new,
+              lbu=lbu_new, ubu=ubu_new, x0=x0_new)
+result = solver.solve()
+```
+
+The horizon, dimensions, bound indices, constraint row structure, and slack penalties stay fixed. The caller must preserve each general inequality's state-only, input-only, or mixed classification. The solver tries to reuse the working set by default. Pass `discard_ws=True` to start with an empty working set.
 
 ## Running the examples
 

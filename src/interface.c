@@ -88,11 +88,11 @@ u32 daocp_qp_memsize(daocp_dims* dims) {
     size += DAOCP_MEMORY_ALIGNMENT - 1;
     for (u32 t = 0; t < N; ++t)
         size += blasfeo_memsize_dmat(
-            dims->nu[t] + dims->nx[t] + 1, dims->nx[t + 1]);
+            dims->nu[t] + dims->nx[t] + 1, dims->nx[t + 1]); // ABwt
     for (u32 t = 0; t <= N; ++t)
         size += blasfeo_memsize_dmat(
             dims->nu[t] + dims->nx[t] + 1,
-            dims->nu[t] + dims->nx[t]);
+            dims->nu[t] + dims->nx[t]); // RSQrq
 
     return size;
 }
@@ -601,12 +601,22 @@ void daocp_sol_memory_assign(daocp_dims* dims, daocp_sol* sol, void* memory)
     sol->lam[0] = (f64*) c_ptr; // At allocation time, lam[0] is the only initialized data pointer
 }
 
-void daocp_update_problem(
+void daocp_update_affine_terms(
     void* ws, daocp_qp* qp, f64* x0, struct blasfeo_dvec* rq,
     f64** lbx, f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu)
 {
-    daocp_update((daocp_workspace*) ws, qp, x0, rq,
+    daocp_internal_update_affine_terms((daocp_workspace*) ws, qp, x0, rq,
                  lbx, ubx, lbu, ubu, cl, cu);
+}
+
+void daocp_update_problem(void* ws, daocp_qp* qp,
+    f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
+    f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
+    f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,
+    u32 discard_ws)
+{
+    daocp_internal_update_problem((daocp_workspace*) ws, qp, x0, BAwt,
+        RSQrq, Cx, Cu, Dx, Du, cl, cu, d, lbx, ubx, lbu, ubu, discard_ws);
 }
 
 daocp_status daocp_workspace_status(void* ws)

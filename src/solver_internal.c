@@ -1062,43 +1062,6 @@ void daocp_reset_working_set(daocp_workspace* wrk) {
     wrk->as.max_t = 0;
 }
 
-void daocp_update(daocp_workspace* wrk, daocp_qp* qp, 
-    f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
-    f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu)
-{
-    u32 N = qp->dims.N;
-    u32* nx = qp->dims.nx;
-    u32* nu = qp->dims.nu;
-    // Update x0
-    memcpy(qp->x0, x0, nx[0]*sizeof(f64));
-    // Update cost
-    for (u32 t=0; t<=N; ++t)
-        blasfeo_drowin(nx[t]+nu[t], 1.0, rq+t, 0, qp->RSQrq+t, nx[t]+nu[t], 0);
-    // Update bounds
-    u32* nbu = qp->dims.nbu;
-    u32* nbx = qp->dims.nbx;
-    u32* ng = qp->dims.ng;
-    for (u32 t=0; t<=N; ++t) {
-        if (t>0 && lbx[t] != qp->lbx[t])
-            memcpy(qp->lbx[t], lbx[t], nbx[t]*sizeof(f64));
-        if (t>0 && ubx[t] != qp->ubx[t])
-            memcpy(qp->ubx[t], ubx[t], nbx[t]*sizeof(f64));
-        if (t<N && lbu[t] != qp->lbu[t])
-            memcpy(qp->lbu[t], lbu[t], nbu[t]*sizeof(f64));
-        if (t<N && ubu[t] != qp->ubu[t])
-            memcpy(qp->ubu[t], ubu[t], nbu[t]*sizeof(f64));
-        if (cl[t] != qp->cl[t]) memcpy(qp->cl[t], cl[t], ng[t]*sizeof(f64));
-        if (cu[t] != qp->cu[t]) memcpy(qp->cu[t], cu[t], ng[t]*sizeof(f64));
-    }
-
-    if (wrk->singular) daocp_reset_working_set(wrk);
-
-    // Solve LQR
-    daocp_solve_lqr(wrk, qp);
-    daocp_compute_dual_linear_term(wrk, qp);
-    wrk->as.n_valid_intermediate = 0;
-}
-
 void daocp_pointer_swap(unsigned char** p1, unsigned char** p2) {
     unsigned char* p3 = *p1;
     *p1 = *p2;
