@@ -17,6 +17,40 @@ using vecu32 = std::vector<u32>;
 using vecf64 = std::vector<f64>;
 constexpr f64 f64INFINITY = std::numeric_limits<f64>::infinity();
 
+bool check_symm(const f64* matrix, u32 n) {
+    f64 scale = 1.0;
+    for (u32 i = 0; i < n * n; ++i) {
+        if (!std::isfinite(matrix[i])) return false;
+        scale = std::max(scale, std::abs(matrix[i]));
+    }
+    const f64 tolerance = 1e-10 * scale;
+    for (u32 row = 0; row < n; ++row)
+        for (u32 column = 0; column < row; ++column)
+            if (std::abs(matrix[row * n + column] - matrix[column * n + row]) >
+                tolerance)
+                return false;
+    return true;
+}
+
+bool check_spd(const f64* matrix, u32 n, f64 regularization) {
+    std::vector<f64> L(static_cast<size_t>(n) * n, 0.0);
+    for (u32 row = 0; row < n; ++row) {
+        for (u32 column = 0; column <= row; ++column) {
+            f64 value = matrix[row * n + column];
+            if (row == column) value += regularization;
+            for (u32 k = 0; k < column; ++k)
+                value -= L[row * n + k] * L[column * n + k];
+            if (row == column) {
+                if (!std::isfinite(value) || value <= 0.0) return false;
+                L[row * n + column] = std::sqrt(value);
+            } else {
+                L[row * n + column] = value / L[column * n + column];
+            }
+        }
+    }
+    return true;
+}
+
 std::tuple<u32, u32> validate_and_parse_bounds(
     Array &l, Array &u, Array &Z_in, Array &z_in,
     vecf64 &Z_out, vecf64 &z_out, vecu32 &idxe, u32 n
@@ -44,24 +78,71 @@ std::tuple<u32, u32> validate_and_parse_bounds(
     u32 ne = 0;
     for (u32 i=0; i<nb_tentative; ++i) 
         if (l_data[i] != -f64INFINITY || u_data[i] != f64INFINITY) {
+            if (l_data[i] == f64INFINITY)
+                throw py::value_error("lower bounds cannot be +oo");
+            if (u_data[i] == -f64INFINITY)
+                throw py::value_error("upper bounds cannot be -oo");
             if (l_data[i] > u_data[i])
                 throw py::value_error("lower bounds must be < than upper bounds.");
             if ((Z_data[i] == f64INFINITY || z_data[i] == f64INFINITY) && u_data[i] - l_data[i] == 0.0) {
                     idxe.push_back(i);
                     ++ne;
             } else {
-                if (Z_data[i] == 0.0 && z_data[i] == 0.0)
-                    throw py::value_error("slacks must be penalized");
-                if (Z_data[i] < 0.0)
-                    throw py::value_error("quadratic slack penalties must be non-negative");
+                if (Z_data[i] <= 0.0)
+                    throw py::value_error("quadratic slack penalties must be positive");
                 if (z_data[i] < 0.0)
                     throw py::value_error("linear slack penalties must be non-negative");
-                Z_out.push_back(Z_data[i] == 0.0 ? f64INFINITY : 1 / Z_data[i]); // Store the inverse of quadratic penalties
+                Z_out.push_back(1 / Z_data[i]); // Store the inverse of quadratic penalties
                 z_out.push_back(z_data[i]);
                 ++nb;
             }
         }
     return std::tuple<u32, u32>(nb, ne);
+}
+
+void validate_cost_data(
+    py::object RSQ, std::string name, 
+    u32 rows, u32 cols, bool is_vector,
+    bool required, bool symm, bool spd, 
+    std::vector<const f64*> &dst, u32 len
+) {
+    Array RSQ_input = Array::ensure(RSQ);
+    if (required && RSQ.is_none()) throw py::value_error(name + " must be provided.");
+    if (!RSQ_input) {
+        if (!is_vector) throw py::value_error(name + " must be either a 2D matrix, a list, or a 3D matrix");
+        else throw py::value_error(name + " must be either a vector, a list, or a 2D matrix");
+    }
+
+    if (RSQ.is_none()) for (u32 t=0; t<len; ++t) dst[t] = NULL;
+    else if ((!is_vector && RSQ_input.ndim() == 2) || (is_vector && RSQ_input.ndim()==1)) { // Single matrix/vector case
+        if (!is_vector) {
+            if (RSQ_input.shape(0) != rows || RSQ_input.shape(1) != cols)
+                throw py::value_error(name + " has incorrect dimensions");
+        } else {
+            if (RSQ_input.shape(0) != rows) throw py::value_error(name + " has incorrect dimensions"); 
+        }
+        const f64* data = RSQ_input.data();
+        if (symm && !check_symm(data, rows)) throw py::value_error(name + " must be symmetric.");
+        if (spd && !check_spd(data, rows, -1e-16)) throw py::value_error(name + " must be positive definite.");
+        for (u32 t=0; t<len; ++t) dst[t] = data;
+    } else if ((!is_vector && RSQ_input.ndim() == 3) || (is_vector && RSQ_input.ndim() == 2)) { // List of matrices/vectors
+        py::sequence RSQ_list = py::reinterpret_borrow<py::sequence>(RSQ);
+        if (!(py::len(RSQ_list) == len)) throw py::value_error(name + " should be a list of length " + std::to_string(len));
+
+        for (u32 t=0; t<len; ++t) {
+            Array RSQ_input = Array::ensure(RSQ_list[t]);
+            if (!is_vector) {
+            if (RSQ_input.shape(0) != rows || RSQ_input.shape(1) != cols)
+                throw py::value_error(name + " has incorrect dimensions");
+            } else {
+                if (RSQ_input.shape(0) != rows) throw py::value_error(name + " has incorrect dimensions"); 
+            }
+            const f64* data = RSQ_input.data();
+            if (symm && !check_symm(data, rows)) throw py::value_error(name + " must be symmetric.");
+            if (spd && !check_spd(data, rows, -1e-16)) throw py::value_error(name + " must be positive definite.");
+            dst[t] = data; 
+        }
+    } else throw py::value_error(name + " has incorrect dimensions");
 }
 
 class OCPsolver {
@@ -79,6 +160,7 @@ public:
               py::object Zbx, py::object Zbu, py::object Zg,
               py::object zbx, py::object zbu, py::object zg)
     {   
+        /**** PARSE ARGUMENTS ****/
         daocp_args_set_default(&args);
         if (!max_iter.is_none()) args.max_iter = max_iter.cast<u32>();
         if (!greedy.is_none() && greedy.cast<bool>()) args.selection = DAOCP_SELECT_GREEDY;
@@ -89,8 +171,17 @@ public:
         if (!std::isfinite(args.primal_tol) || !std::isfinite(args.dual_tol) || args.primal_tol <= 0 || args.dual_tol <= 0)
             throw py::value_error("pr_tol and du_tol must be finite and positive");
         
-        // Infer fixed state/control dimensions from either stage matrices or
-        // horizon arrays (including lists of equally shaped stage matrices).
+        /**** Initialize vector members ****/
+        idxbxe.resize(N+1); idxbue.resize(N);
+        idxge.resize(N+1); Zbx_parsed.resize(N+1);
+        A_np.resize(N); B_np.resize(N); w_np.resize(N);
+        R_np.resize(N); S_np.resize(N); Q_np.resize(N+1);
+        r_np.resize(N); q_np.resize(N+1);
+        Zbu_parsed.resize(N+1); Zg_parsed.resize(N+1);
+        zbx_parsed.resize(N+1); zbu_parsed.resize(N+1);
+        zg_parsed.resize(N+1); 
+
+        /**** PARSE DYNAMICS ****/
         Array A_input = Array::ensure(A);
         Array B_input = Array::ensure(B);
         if (A.is_none() || !A_input || (A_input.ndim() != 2 && A_input.ndim() != 3))
@@ -101,14 +192,47 @@ public:
             throw py::value_error("A and B must be N-long lists");
         const py::ssize_t state_dim = A_input.shape(A_input.ndim() - 1);
         const py::ssize_t input_dim = B_input.shape(B_input.ndim() - 1);
+        if (state_dim == 0) throw py::value_error("nx must be nonzero");
+        if (input_dim == 0) throw py::value_error("nu must be nonzero");
         if (A_input.shape(A_input.ndim() - 2) != state_dim)
             throw py::value_error("A must be square at every stage");
         if (B_input.shape(B_input.ndim() - 2) != state_dim)
             throw py::value_error("B must have the same number of rows as A at every stage");
         const u32 nx = static_cast<u32>(state_dim);
         const u32 nu = static_cast<u32>(input_dim);
+        // Read A
+        if (A_input.ndim() == 2) for (u32 t=0; t<N; ++t) A_np[t] = A_input.data();
+        else {
+            py::sequence A_list = py::reinterpret_borrow<py::sequence>(A);
+            for (u32 t=0; t<N; ++t) A_np[t] = Array::ensure(A_list[t]).data();
+        }
+        // Read B
+        if (B_input.ndim() == 2) for (u32 t=0; t<N; ++t) B_np[t] = B_input.data();
+        else {
+            py::sequence B_list = py::reinterpret_borrow<py::sequence>(B);
+            for (u32 t=0; t<N; ++t) B_np[t] = Array::ensure(B_list[t]).data();
+        }
+        // Read w
+        if (w.is_none()) for (u32 t=0; t<N; ++t) w_np[t] = NULL;
+        else {
+            Array w_input = Array::ensure(w);
+            if (!w_input) throw py::value_error("w must be either a 1D numpy array, a list or a 2D numpy array");
 
-        // Allocate memory for dims and initialize
+            if (w_input.ndim() == 1) {
+                if (w_input.shape(0) != nx) throw py::value_error("w must be (nx,)");
+                for (u32 t=0; t<N; ++t) w_np[t] = w_input.data();
+            } else if (w_input.ndim() == 2) {
+                py::sequence w_list = py::reinterpret_borrow<py::sequence>(w);
+                if (!(py::len(w_list) == N)) throw py::value_error("w should be a list of length " + std::to_string(N));
+                for (u32 t=0; t<N; ++t) {
+                    Array w_input = Array::ensure(w_list[t]);
+                    if (w_input.shape(0) != nx) throw py::value_error("w must be (nx,)");
+                    w_np[t] = w_input.data();
+                }
+            } else throw py::value_error("w has incorrect dimensions");
+        }
+
+        /**** DIMENSIONS ****/
         dims_mem = (u32*) malloc((
             6*(N+1) // nx, nbx, ne, ng, nu, nbu
         )*sizeof(u32));
@@ -118,14 +242,23 @@ public:
         dims.nbx = dims.nu + N+1;
         dims.nbu = dims.nbx + N+1; dims.nbu[N] = 0;
         dims.ng = dims.nbu + N+1;
-        dims.ne = dims.ng + N+1;
-        idxbxe.resize(N+1); idxbue.resize(N);
-        idxge.resize(N+1); Zbx_parsed.resize(N+1);
-        Zbu_parsed.resize(N+1); Zg_parsed.resize(N+1);
-        zbx_parsed.resize(N+1); zbu_parsed.resize(N+1);
-        zg_parsed.resize(N+1);
+        dims.ne = dims.ng + N+1; 
         for (u32 t=0; t<N+1; ++t) dims.nx[t] = nx;
         for (u32 t=0; t<N; ++t) dims.nu[t] = nu;
+        
+        /**** PARSE COST ****/
+        /*********** 
+        CURRENTLY NO COST VALIDATION IS PERFORMED, EXCEPT FOR REQUIRING
+        SYMMETRY AND R TO BE POSITIVE DEFINITE. 
+        PROPER COST VALIDATION WOULD REQUIRE CHECKING THAT THE SCHUR 
+        COMPLEMENTS R[t] + B[t]'P[t+1]B[t] ARE POSITIVE DEFINITE. 
+        WE'LL SOON DO THAT.
+        ************/
+        validate_cost_data(R, "R", nu, nu, false, true, true, true, R_np, N);
+        validate_cost_data(Q, "Q", nx, nx, false, false, true, false, Q_np, N+1);
+        validate_cost_data(S, "S", nx, nu, false, false, false, false, S_np, N);
+        validate_cost_data(r, "r", nu, 0, true, false, false, false, r_np, N);
+        validate_cost_data(q, "q", nx, 0, true, false, false, false, q_np, N+1);
         
         /**** PARSE STATE BOUNDS ****/
         dims.nbx[0] = dims.ne[0] = 0;
@@ -279,7 +412,7 @@ public:
             if (!Zbu.is_none())
                 Zbu_list = py::reinterpret_borrow<py::sequence>(Zbu);
             if (!zbu.is_none())
-                zbx_list = py::reinterpret_borrow<py::sequence>(zbu);
+                zbu_list = py::reinterpret_borrow<py::sequence>(zbu);
             if (!Zbu.is_none() && py::len(Zbu_list) != N)
                 throw py::value_error("Zbu must be a list of N numpy arrays.");
             if (!zbu.is_none() && py::len(zbu_list) != N)
@@ -314,17 +447,14 @@ public:
         }
 
         /**** PARSE GENERAL CONSTRAINTS ****/
-        // For general constraints we make no effort to try and remove
-        // constraints of the form -\infty <= c_i,x x_t + c_i,u u_t <= \infty .
-        // Trivial constraints are plausible for bounds, as that gives the user
-        // a more compact representation, but there is no reason why the user
-        // would construct a general constraint that is vacuous.
         Array cl_check = Array::ensure(c_l);
         if (!c_l.is_none() && cl_check && cl_check.ndim() == 1) { // cl is a single array 
             Array cu_check = Array::ensure(c_u);
             Array C_check = Array::ensure(C);
             if (!cu_check || cu_check.ndim() != 1 || !C_check || C_check.ndim() != 2)
                 throw py::value_error("when c_l is specified as a single numpy array, so must be c_u and C");
+            if (C_check.shape(0) |= nu+nx)
+                throw py::value_error("C must be a (ng, nx+nu) matrix.");
             // Check that slack penalties are valid objects.
             Array Zg_check = Array::ensure(Zg);
             Array zg_check = Array::ensure(zg);
@@ -334,11 +464,11 @@ public:
                 throw py::value_error("Invalid zg.");
 
             // Default initialization for the slacks
-            u32 ng = C.shape(0);
+            u32 ng = C_check.shape(0);
             Array Zg_default(ng);
             std::fill(Zg_default.mutable_data(), Zg_default.mutable_data()+ng, f64INFINITY);
-            Array zbu_default(ng);
-            std::fill(zbu_default.mutable_data(), zbu_default.mutable_data()+ng, 0.0);
+            Array zg_default(ng);
+            std::fill(zg_default.mutable_data(), zg_default.mutable_data()+ng, 0.0);
             
             auto nbne_tuple = validate_and_parse_bounds(
                 cl_check, cu_check, Zg.is_none() ? Zg_default : Zg_check, 
@@ -381,7 +511,7 @@ public:
             py::sequence zg_list;
             if (!Zg.is_none())
                 Zg_list = py::reinterpret_borrow<py::sequence>(Zg);
-            if (!zbu.is_none())
+            if (!zg.is_none())
                 zg_list = py::reinterpret_borrow<py::sequence>(zg);
             if (!Zg.is_none() && py::len(Zg_list) != N+1)
                 throw py::value_error("Zg must be a list of N+1 numpy arrays.");
@@ -389,7 +519,12 @@ public:
                 throw py::value_error("zg must be a list of N+1 numpy arrays.");
             // Calculate the maximum number of general constraints per stage
             u32 ng_max = 0;
-            for (u32 t=0; t<N+1; ++t) if (C_list[t].shape(0) > ng_max) ng_max = C_list[t].shape(0);
+            for (u32 t=0; t<N+1; ++t) {
+                Array tmp = Array::ensure(C_list[t]);
+                if (!tmp || tmp.ndim() != 2 || tmp.shape(1) != nx+(t==N ? nu : 0)) 
+                    throw py::value_error("C must be a list of (ng, nx+nu) numpy arrays");
+                if (tmp.shape(0) > ng_max) ng_max = tmp.shape(0);
+            }
             // Default values for Zg and zg
             Array Zg_default(ng_max);
             std::fill(Zg_default.mutable_data(), Zg_default.mutable_data()+ng_max, f64INFINITY);
@@ -399,8 +534,8 @@ public:
             for (u32 t=0; t<N+1; ++t) {
                 Array cl_check = Array::ensure(cl_list[t]);
                 Array cu_check = Array::ensure(cu_list[t]);
-                Array C_check = Array::ensure(C_list[t]);
-                if (!cl_check || !cu_check || !C_check)
+                Array C_check = Array::ensure(C_list[t]); // Already checked
+                if (!cl_check || !cu_check)
                     throw py::value_error("c_l, c_u and C must be a list of numpy arrays.");
                 u32 ng = C_check.shape(0);
                 
@@ -441,11 +576,15 @@ public:
         } else {
             if (!c_u.is_none())
                 throw py::value_error("If c_l is unspecified, so must be c_u.");
+            if (!C.is_none())
+                throw py::value_error("C matrices were supplied with no upper-lower bounds.");
             for (u32 t=0; t<N+1; ++t) dims.ng[t] = 0;
         }
     }
     ~OCPsolver() {
         if (dims_mem) free(dims_mem);
+        if (qp_mem) free(qp_mem);
+        if (ws_mem) free(ws_mem);
     }
 private:
     // hpipm-like information not contained in DAOCP's qp.
@@ -453,6 +592,19 @@ private:
     std::vector<vecu32> idxbue;
     std::vector<vecu32> idxge;
 
+    // Pointers to numpy dynamics data
+    std::vector<const f64*> A_np;
+    std::vector<const f64*> B_np;
+    std::vector<const f64*> w_np;
+
+    // Pointers to numpy cost data
+    std::vector<const f64*> R_np;
+    std::vector<const f64*> Q_np;
+    std::vector<const f64*> S_np;
+    std::vector<const f64*> r_np;
+    std::vector<const f64*> q_np;
+
+    // Slack data
     std::vector<vecf64> Zbx_parsed;
     std::vector<vecf64> Zbu_parsed;
     std::vector<vecf64> Zg_parsed;
