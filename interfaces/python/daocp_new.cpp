@@ -19,7 +19,7 @@ constexpr f64 f64INFINITY = std::numeric_limits<f64>::infinity();
 
 std::tuple<u32, u32> validate_and_parse_bounds(
     Array &l, Array &u, Array &Z_in, Array &z_in,
-    vecf64 &Z_out, vecf64 &z_out, u32 n
+    vecf64 &Z_out, vecf64 &z_out, vecu32 &idxe, u32 n
 ) {
     if (l.ndim() != 1)
         throw py::value_error("bounds must be described as 1D numpy arrays");
@@ -36,54 +36,32 @@ std::tuple<u32, u32> validate_and_parse_bounds(
     if (Z_in.shape(0) != n || z_in.shape(0) != n)
         throw py::value_error("slack penalties must have size equal to the number of bounds.");
  
-    f64* l_data = l.data();
-    f64* u_data = u.data();
-    f64* Z_data = Z_in.data();
-    f64* z_data = z_in.data();
+    const f64* l_data = l.data();
+    const f64* u_data = u.data();
+    const f64* Z_data = Z_in.data();
+    const f64* z_data = z_in.data();
     u32 nb = 0;
     u32 ne = 0;
     for (u32 i=0; i<nb_tentative; ++i) 
         if (l_data[i] != -f64INFINITY || u_data[i] != f64INFINITY) {
             if (l_data[i] > u_data[i])
-                py::value_error("lower bounds must be < than upper bounds.");
-            if ((Z_data[i] == f64INFINITY || z_data[i] == f64INFINITY) 
-                && u_data[i] - l_data[i] == 0.0) ++ne;
-            else {
+                throw py::value_error("lower bounds must be < than upper bounds.");
+            if ((Z_data[i] == f64INFINITY || z_data[i] == f64INFINITY) && u_data[i] - l_data[i] == 0.0) {
+                    idxe.push_back(i);
+                    ++ne;
+            } else {
                 if (Z_data[i] == 0.0 && z_data[i] == 0.0)
                     throw py::value_error("slacks must be penalized");
                 if (Z_data[i] < 0.0)
                     throw py::value_error("quadratic slack penalties must be non-negative");
                 if (z_data[i] < 0.0)
                     throw py::value_error("linear slack penalties must be non-negative");
-                Z_out.push_back(Z_data[i]);
+                Z_out.push_back(Z_data[i] == 0.0 ? f64INFINITY : 1 / Z_data[i]); // Store the inverse of quadratic penalties
                 z_out.push_back(z_data[i]);
                 ++nb;
             }
         }
     return std::tuple<u32, u32>(nb, ne);
-}
-
-// Writes equality bounds in idxe, detecting from data of l and u.
-// Assumes that l and u have already been validated.
-void detect_equalities(std::vector<vecu32> &idxe, u32 offset, Array &l, Array &u) {
-    f64* l_data = l.data();
-    f64* u_data = u.data();
-    for (u32 i=0; i<l.shape(0); ++i) 
-        if (l_data[i] != f64INFINITY || u_data[i] != f64INFINITY) {
-            if (u_data[i] - l_data[i] < 1e-4) // Every stage gets this as an equality index
-                for (u32 j=offset; j<idxe.size(); ++j) idxe[j].push_back(i);
-        }  
-}
-// Same as above, for the case where l and u are lists of numpy arrays
-void detect_equalities(std::vector<vecu32> &idxe, u32 offset, py::sequence &l, py::sequence &u) {
-    for (u32 t=0; t<idxe.size()-offset; ++t) {
-        f64* l_data = l[t].data();
-        f64* u_data = u[t].data();
-        for (u32 i=0; i<l[t].shape(0); ++i) 
-            if (l_data[i] != f64INFINITY || u_data[i] != f64INFINITY) {
-                if (u_data[i] - l_data[i] < 1e-4) idxe[offset+t].push_back(i);
-            }   
-    }
 }
 
 class OCPsolver {
@@ -100,7 +78,7 @@ public:
               py::object greedy, py::object pr_tol, py::object du_tol,
               py::object Zbx, py::object Zbu, py::object Zg,
               py::object zbx, py::object zbu, py::object zg)
-    {
+    {   
         daocp_args_set_default(&args);
         if (!max_iter.is_none()) args.max_iter = max_iter.cast<u32>();
         if (!greedy.is_none() && greedy.cast<bool>()) args.selection = DAOCP_SELECT_GREEDY;
@@ -142,39 +120,38 @@ public:
         dims.ng = dims.nbu + N+1;
         dims.ne = dims.ng + N+1;
         idxbxe.resize(N+1); idxbue.resize(N);
-        idxge.resize(N+1); Zx.resize(N+1);
-        Zu.resize(N+1); Zg.resize(N+1);
+        idxge.resize(N+1); Zbx_parsed.resize(N+1);
+        Zbu_parsed.resize(N+1); Zg_parsed.resize(N+1);
+        zbx_parsed.resize(N+1); zbu_parsed.resize(N+1);
+        zg_parsed.resize(N+1);
         for (u32 t=0; t<N+1; ++t) dims.nx[t] = nx;
         for (u32 t=0; t<N; ++t) dims.nu[t] = nu;
         
-        // Detect state bounds shapes and corresponding equalities
+        /**** PARSE STATE BOUNDS ****/
         dims.nbx[0] = dims.ne[0] = 0;
         Array lbx_check = Array::ensure(lbx);
-        if (lbx_check) { // lbx is a single array 
+        if (!lbx.is_none() && lbx_check && lbx_check.ndim() == 1) { // lbx is a single array 
             Array ubx_check = Array::ensure(ubx);
-            if (!ubx_check)
+            if (!ubx_check || ubx_check.ndim() != 1)
                 throw py::value_error("when lbx is specified as a single numpy array, so must be ubx");
             // Check that slack penalties are valid objects.
-            Array Zx_check = Array::ensure(Zbx);
-            Array zx_check = Array::ensure(zbx);
-            if (!Zx_check && !Zbx.is_none())
+            Array Zbx_check = Array::ensure(Zbx);
+            Array zbx_check = Array::ensure(zbx);
+            if (!Zbx_check || (Zbx_check.ndim() != 1 && !Zbx.is_none()))
                 throw py::value_error("Invalid Zbx.");
-            if (!zx_check && !zx.is_none());
+            if (!zbx_check || (zbx_check.ndim() != 1 && !zbx.is_none()))
                 throw py::value_error("Invalid zbx.");
 
             // Default initialization for the slacks
-            if (!Zx_check) {
-                Zx_check = Array(nx);
-                std::fill(Zx_check.mutable_data(), Zx_check.mutable_data()+n, f64INFINITY);
-            }
-            if (!zx_check) {
-                zx_check = Array(nx);
-                std::fill(zx_check.mutable_data(), zx_check.mutable_data()+n, 0.0);
-            }
+            Array Zbx_default(nx);
+            std::fill(Zbx_default.mutable_data(), Zbx_default.mutable_data()+nx, f64INFINITY);
+            Array zbx_default(nx);
+            std::fill(zbx_default.mutable_data(), zbx_default.mutable_data()+nx, 0.0);
             
             auto nbne_tuple = validate_and_parse_bounds(
-                lbx_check, ubx_check, Zx_check, zx_check, 
-                Zx[1], zx[1], nx
+                lbx_check, ubx_check, Zbx.is_none() ? Zbx_default : Zbx_check, 
+                zbx.is_none() ? zbx_default : zbx_check, 
+                Zbx_parsed[1], zbx_parsed[1], idxbxe[1], nx
             );
             u32 nbx = std::get<0>(nbne_tuple);
             u32 nbxe = std::get<1>(nbne_tuple);
@@ -182,19 +159,18 @@ public:
             for (u32 t=1; t<N+1; ++t) dims.nbx[t] = nbx;
             for (u32 t=1; t<N+1; ++t) dims.ne[t] = nbxe;
             for (u32 t=2; t<N+1; ++t) {
-                Zx[t] = Zx[1]; zx[t] = zx[1];
+                idxbxe[t] = idxbxe[1];
+                Zbx_parsed[t] = Zbx_parsed[1]; zbx_parsed[t] = zbx_parsed[1];
             }
-            // Populate idxbxe
-            detect_equalities(idxbxe, 1, lbx_check, ubx_check);
         } else if (!lbx.is_none()) { // lbx is a list
             if (!py::isinstance<py::sequence>(lbx))
-                throw py::value_error("lbx must be either a list of a single numpy array.");
+                throw py::value_error("lbx must be either a single numpy array or a list.");
             if (!py::isinstance<py::sequence>(ubx))
                 throw py::value_error("when lbx is specified as a list, so must be ubx");
             if (!Zbx.is_none() && !py::isinstance<py::sequence>(Zbx))
                 throw py::value_error("quadratic slack penalties are specified incorrectly");
             if (!zbx.is_none() && !py::isinstance<py::sequence>(zbx))
-                throw py::value_error("quadratic slack penalties are specified incorrectly");
+                throw py::value_error("linear slack penalties are specified incorrectly");
 
             // Check consistency of bounds
             py::sequence lbx_list = py::reinterpret_borrow<py::sequence>(lbx);
@@ -204,8 +180,12 @@ public:
             if (py::len(ubx_list) != N)
                 throw py::value_error("ubx must be a list of N numpy arrays.");
             // Check consistency of slack penalty vectors (if provided)
-            py::sequence Zbx_list = Zbx.is_none() ? nullptr : py::reinterpret_borrow<py::sequence>(Zbx);
-            py::sequence zbx_list = zbx.is_none() ? nullptr : py::reinterpret_borrow<py::sequence>(zbx);
+            py::sequence Zbx_list;
+            py::sequence zbx_list;
+            if (!Zbx.is_none())
+                Zbx_list = py::reinterpret_borrow<py::sequence>(Zbx);
+            if (!zbx.is_none())
+                zbx_list = py::reinterpret_borrow<py::sequence>(zbx);
             if (!Zbx.is_none() && py::len(Zbx_list) != N)
                 throw py::value_error("Zbx must be a list of N numpy arrays.");
             if (!zbx.is_none() && py::len(zbx_list) != N)
@@ -221,97 +201,172 @@ public:
                 Array ubx_check = Array::ensure(ubx_list[t]);
                 if (!lbx_check || !ubx_check)
                     throw py::value_error("lbx and ubx must be a list of numpy arrays.");
-                Array &Zbx_in = Zbx.is_none() ? Zbx_default : Array::ensure(Zbx_list[t]);
-                Array &zbx_in = zbx.is_none() ? zbx_default : Array::ensure(zbx_list[t]);
-                if ((!Zbx.is_none() && !Zbx_in) || (!zbx.is_none() || !zbx_in))
+                Array Zbx_in = Zbx.is_none() ? Zbx_default : Array::ensure(Zbx_list[t]);
+                Array zbx_in = zbx.is_none() ? zbx_default : Array::ensure(zbx_list[t]);
+                if ((!Zbx.is_none() && !Zbx_in) || (!zbx.is_none() && !zbx_in))
                     throw py::value_error("Zbx and zbx must be a list a numpy arrays.");
 
                 auto nbne_tuple = validate_and_parse_bounds(
                     lbx_check, ubx_check, Zbx_in, zbx_in,
-                    Zx[t], zx[t], nx);
+                    Zbx_parsed[t+1], zbx_parsed[t+1], idxbxe[t+1], nx
+                );
                 dims.nbx[t+1] = std::get<0>(nbne_tuple);
                 dims.ne[t+1] = std::get<1>(nbne_tuple);
             }
-            detect_equalities(idxbxe, 1, lbx_list, ubx_list);
         } else {
             if (!ubx.is_none())
-                throw py::value_error("If lbx is unspecified, so must be ubx.")
+                throw py::value_error("If lbx is unspecified, so must be ubx.");
             for (u32 t=1; t<N+1; ++t) {
                 dims.nbx[t] = 0;
                 dims.ne[t] = 0;
             }
         }
 
-        // Detect input bound shapes and corresponding equalities
+        /**** PARSE INPUT BOUNDS ****/
         Array lbu_check = Array::ensure(lbu);
-        if (lbu_check) { // lbu is a single array 
+        if (!lbu.is_none() && lbu_check && lbu_check.ndim() == 1) { // lbu is a single array 
             Array ubu_check = Array::ensure(ubu);
-            if (!ubu_check)
-                throw py::value_error("when lbu is specified as a single numpy array, so must be ubx");
-            auto nbne_tuple = validate_and_parse_bounds(lbu_check, ubu_check, nu);
+            if (!ubu_check || ubu_check.ndim() != 1)
+                throw py::value_error("when lbu is specified as a single numpy array, so must be ubu");
+            // Check that slack penalties are valid objects.
+            Array Zbu_check = Array::ensure(Zbu);
+            Array zbu_check = Array::ensure(zbu);
+            if (!Zbu_check || (Zbu_check.ndim() != 1 && !Zbu.is_none()))
+                throw py::value_error("Invalid Zbu.");
+            if (!zbu_check || (zbu_check.ndim() != 1 && !zbu.is_none()))
+                throw py::value_error("Invalid zbu.");
+
+            // Default initialization for the slacks
+            Array Zbu_default(nu);
+            std::fill(Zbu_default.mutable_data(), Zbu_default.mutable_data()+nu, f64INFINITY);
+            Array zbu_default(nu);
+            std::fill(zbu_default.mutable_data(), zbu_default.mutable_data()+nu, 0.0);
+            
+            auto nbne_tuple = validate_and_parse_bounds(
+                lbu_check, ubu_check, Zbu.is_none() ? Zbu_default : Zbu_check, 
+                zbu.is_none() ? zbu_default : zbu_check, 
+                Zbu_parsed[0], zbu_parsed[0], idxbue[0], nu
+            );
             u32 nbu = std::get<0>(nbne_tuple);
             u32 nbue = std::get<1>(nbne_tuple);
             
             for (u32 t=0; t<N; ++t) dims.nbu[t] = nbu;
             for (u32 t=0; t<N; ++t) dims.ne[t] += nbue;
-            detect_equalities(idxbue, 0, lbu_check, ubu_check);
+            for (u32 t=1; t<N; ++t) {
+                idxbue[t] = idxbue[0];
+                Zbu_parsed[t] = Zbu_parsed[0]; zbu_parsed[t] = zbu_parsed[0];
+            }
         } else if (!lbu.is_none()) { // lbu is a list
             if (!py::isinstance<py::sequence>(lbu))
-                throw py::value_error("lbu must be either a list of a single numpy array.");
+                throw py::value_error("lbu must be either a single numpy array or a list.");
             if (!py::isinstance<py::sequence>(ubu))
-                throw py::value_error("when lbu is specified as a list, so must be ubu")
+                throw py::value_error("when lbu is specified as a list, so must be ubu");
+            if (!Zbu.is_none() && !py::isinstance<py::sequence>(Zbu))
+                throw py::value_error("quadratic slack penalties are specified incorrectly");
+            if (!zbu.is_none() && !py::isinstance<py::sequence>(zbu))
+                throw py::value_error("linear slack penalties are specified incorrectly");
 
+            // Check consistency of bounds
             py::sequence lbu_list = py::reinterpret_borrow<py::sequence>(lbu);
             py::sequence ubu_list = py::reinterpret_borrow<py::sequence>(ubu);
             if (py::len(lbu_list) != N)
                 throw py::value_error("lbu must be a list of N numpy arrays.");
             if (py::len(ubu_list) != N)
                 throw py::value_error("ubu must be a list of N numpy arrays.");
+            // Check consistency of slack penalty vectors (if provided)
+            py::sequence Zbu_list;
+            py::sequence zbu_list;
+            if (!Zbu.is_none())
+                Zbu_list = py::reinterpret_borrow<py::sequence>(Zbu);
+            if (!zbu.is_none())
+                zbx_list = py::reinterpret_borrow<py::sequence>(zbu);
+            if (!Zbu.is_none() && py::len(Zbu_list) != N)
+                throw py::value_error("Zbu must be a list of N numpy arrays.");
+            if (!zbu.is_none() && py::len(zbu_list) != N)
+                throw py::value_error("zbu must be a list of N numpy arrays.");
+            // Default values for Zbu and zbu
+            Array Zbu_default(nu);
+            std::fill(Zbu_default.mutable_data(), Zbu_default.mutable_data()+nu, f64INFINITY);
+            Array zbu_default(nu);
+            std::fill(zbu_default.mutable_data(), zbu_default.mutable_data()+nu, 0.0);
 
             for (u32 t=0; t<N; ++t) {
                 Array lbu_check = Array::ensure(lbu_list[t]);
                 Array ubu_check = Array::ensure(ubu_list[t]);
                 if (!lbu_check || !ubu_check)
                     throw py::value_error("lbu and ubu must be a list of numpy arrays.");
-                auto nbne_tuple = validate_and_parse_bounds(lbu_check, ubu_check, nu);
+                Array Zbu_in = Zbu.is_none() ? Zbu_default : Array::ensure(Zbu_list[t]);
+                Array zbu_in = zbu.is_none() ? zbu_default : Array::ensure(zbu_list[t]);
+                if ((!Zbu.is_none() && !Zbu_in) || (!zbu.is_none() && !zbu_in))
+                    throw py::value_error("Zbu and zbu must be a list a numpy arrays.");
+
+                auto nbne_tuple = validate_and_parse_bounds(
+                    lbu_check, ubu_check, Zbu_in, zbu_in,
+                    Zbu_parsed[t], zbu_parsed[t], idxbue[t], nu
+                );
                 dims.nbu[t] = std::get<0>(nbne_tuple);
                 dims.ne[t] += std::get<1>(nbne_tuple);
             }
-            detect_equalities(idxbue, 0, lbu_list, ubu_list);
         } else {
             if (!ubu.is_none())
-                throw py::value_error("whenever lbu is unspecified, so must be ubu");
+                throw py::value_error("If lbu is unspecified, so must be ubu.");
             for (u32 t=0; t<N; ++t) dims.nbu[t] = 0;
         }
 
-        // Detect general constraints shapes and corresponding equalities.
+        /**** PARSE GENERAL CONSTRAINTS ****/
         // For general constraints we make no effort to try and remove
         // constraints of the form -\infty <= c_i,x x_t + c_i,u u_t <= \infty .
         // Trivial constraints are plausible for bounds, as that gives the user
         // a more compact representation, but there is no reason why the user
         // would construct a general constraint that is vacuous.
         Array cl_check = Array::ensure(c_l);
-        if (cl_check) { // c_l is a single array 
+        if (!c_l.is_none() && cl_check && cl_check.ndim() == 1) { // cl is a single array 
             Array cu_check = Array::ensure(c_u);
             Array C_check = Array::ensure(C);
-            if (!cu_check || !C_check)
-                throw py::value_error("when c_l is specified as a single numpy array, so must be C and c_u");
-            if (C_check.ndim() != 2)
-                throw py::value_error("C must be provided as a matrix or a list of matrices.");
+            if (!cu_check || cu_check.ndim() != 1 || !C_check || C_check.ndim() != 2)
+                throw py::value_error("when c_l is specified as a single numpy array, so must be c_u and C");
+            // Check that slack penalties are valid objects.
+            Array Zg_check = Array::ensure(Zg);
+            Array zg_check = Array::ensure(zg);
+            if (!Zg_check || (Zg_check.ndim() != 1 && !Zg.is_none()))
+                throw py::value_error("Invalid Zg.");
+            if (!zg_check || (zg_check.ndim() != 1 && !zg.is_none()))
+                throw py::value_error("Invalid zg.");
 
-            auto nbne_tuple = validate_and_parse_bounds(cl_check, cu_check, C.shape(0));
-            u32 ng = std::get<0>(nbne_tuple);
+            // Default initialization for the slacks
+            u32 ng = C.shape(0);
+            Array Zg_default(ng);
+            std::fill(Zg_default.mutable_data(), Zg_default.mutable_data()+ng, f64INFINITY);
+            Array zbu_default(ng);
+            std::fill(zbu_default.mutable_data(), zbu_default.mutable_data()+ng, 0.0);
+            
+            auto nbne_tuple = validate_and_parse_bounds(
+                cl_check, cu_check, Zg.is_none() ? Zg_default : Zg_check, 
+                zg.is_none() ? zg_default : zg_check, 
+                Zg_parsed[0], zg_parsed[0], idxge[0], ng
+            );
+            u32 ng_actual = std::get<0>(nbne_tuple);
             u32 nge = std::get<1>(nbne_tuple);
             
-            for (u32 t=0; t<N+1; ++t) dims.ng[t] = ng;
+            for (u32 t=0; t<N+1; ++t) dims.ng[t] = ng_actual;
             for (u32 t=0; t<N+1; ++t) dims.ne[t] += nge;
-            detect_equalities(idxge, 0, cl_check, cu_check);
+            for (u32 t=1; t<N+1; ++t) {
+                idxge[t] = idxge[0];
+                Zg_parsed[t] = Zg_parsed[0]; zg_parsed[t] = zg_parsed[0];
+            }
         } else if (!c_l.is_none()) { // c_l is a list
             if (!py::isinstance<py::sequence>(c_l))
-                throw py::value_error("c_l must be either a list of a single numpy array.");
+                throw py::value_error("c_l must be either a single numpy array or a list.");
             if (!py::isinstance<py::sequence>(c_u))
-                throw py::value_error("when c_l is specified as a list, so must be c_u")
+                throw py::value_error("when c_l is specified as a list, so must be c_u");
+            if (!py::isinstance<py::sequence>(C))
+                throw py::value_error("when c_l is specified as a list, so must be C");
+            if (!Zg.is_none() && !py::isinstance<py::sequence>(Zg))
+                throw py::value_error("quadratic slack penalties are specified incorrectly");
+            if (!zg.is_none() && !py::isinstance<py::sequence>(zg))
+                throw py::value_error("linear slack penalties are specified incorrectly");
 
+            // Check consistency of bounds
             py::sequence cl_list = py::reinterpret_borrow<py::sequence>(c_l);
             py::sequence cu_list = py::reinterpret_borrow<py::sequence>(c_u);
             py::sequence C_list = py::reinterpret_borrow<py::sequence>(C);
@@ -320,22 +375,72 @@ public:
             if (py::len(cu_list) != N+1)
                 throw py::value_error("c_u must be a list of N+1 numpy arrays.");
             if (py::len(C_list) != N+1)
-                throw py::value_error("C must be a list of N+1 numpy matrices")
+                throw py::value_error("C must be a list of N+1 numpy arrays.");
+            // Check consistency of slack penalty vectors (if provided)
+            py::sequence Zg_list;
+            py::sequence zg_list;
+            if (!Zg.is_none())
+                Zg_list = py::reinterpret_borrow<py::sequence>(Zg);
+            if (!zbu.is_none())
+                zg_list = py::reinterpret_borrow<py::sequence>(zg);
+            if (!Zg.is_none() && py::len(Zg_list) != N+1)
+                throw py::value_error("Zg must be a list of N+1 numpy arrays.");
+            if (!zg.is_none() && py::len(zg_list) != N+1)
+                throw py::value_error("zg must be a list of N+1 numpy arrays.");
+            // Calculate the maximum number of general constraints per stage
+            u32 ng_max = 0;
+            for (u32 t=0; t<N+1; ++t) if (C_list[t].shape(0) > ng_max) ng_max = C_list[t].shape(0);
+            // Default values for Zg and zg
+            Array Zg_default(ng_max);
+            std::fill(Zg_default.mutable_data(), Zg_default.mutable_data()+ng_max, f64INFINITY);
+            Array zg_default(ng_max);
+            std::fill(zg_default.mutable_data(), zg_default.mutable_data()+ng_max, 0.0);
 
             for (u32 t=0; t<N+1; ++t) {
                 Array cl_check = Array::ensure(cl_list[t]);
                 Array cu_check = Array::ensure(cu_list[t]);
                 Array C_check = Array::ensure(C_list[t]);
-                if (!cl_check || !cu_check || !C_check || C_check.ndim() != 2)
-                    throw py::value_error("C, c_l and c_u must be a list of numpy matrices/arrays.");
-                auto nbne_tuple = validate_and_parse_bounds(cl_check, cu_check, C_check.shape(0));
+                if (!cl_check || !cu_check || !C_check)
+                    throw py::value_error("c_l, c_u and C must be a list of numpy arrays.");
+                u32 ng = C_check.shape(0);
+                
+                // If necessary, create a slice from Zg_default, zg_default
+                Array Zg_in, zg_in;
+                if (!Zg.is_none()) Zg_in = Array::ensure(Zg_list[t]);
+                else {
+                    auto info = Zg_default.request();
+                    Zg_in = Array(
+                        {ng},                                      // Shape
+                        {info.strides[0]},                         // Strides in bytes
+                        static_cast<f64*>(info.ptr),               // Data
+                        Zg_default                                 // Base object
+                    );
+                }
+                if (!zg.is_none()) zg_in = Array::ensure(zg_list[t]);
+                else {
+                    auto info = zg_default.request();
+                    zg_in = Array(
+                        {ng},                                      // Shape
+                        {info.strides[0]},                         // Strides in bytes
+                        static_cast<f64*>(info.ptr),               // Data
+                        zg_default                                 // Base object
+                    );
+                }
+
+                // Validation
+                if ((!Zg.is_none() && !Zg_in) || (!zg.is_none() && !zg_in))
+                    throw py::value_error("Zg and zg must be a list a numpy arrays.");
+
+                auto nbne_tuple = validate_and_parse_bounds(
+                    cl_check, cu_check, Zg_in, zg_in,
+                    Zg_parsed[t], zg_parsed[t], idxge[t], ng
+                );
                 dims.ng[t] = std::get<0>(nbne_tuple);
                 dims.ne[t] += std::get<1>(nbne_tuple);
             }
-            detect_equalities(idxge, 0, cl_list, cu_list);
         } else {
-            if (!c_u.is_none() || !C.is_none())
-                throw py::value_error("whenever c_l is unspecified, so must be c_u and C");
+            if (!c_u.is_none())
+                throw py::value_error("If c_l is unspecified, so must be c_u.");
             for (u32 t=0; t<N+1; ++t) dims.ng[t] = 0;
         }
     }
@@ -348,11 +453,11 @@ private:
     std::vector<vecu32> idxbue;
     std::vector<vecu32> idxge;
 
-    std::vector<vecf64> Zx_parsed;
-    std::vector<vecf64> Zu_parsed;
+    std::vector<vecf64> Zbx_parsed;
+    std::vector<vecf64> Zbu_parsed;
     std::vector<vecf64> Zg_parsed;
-    std::vector<vecf64> zx_parsed;
-    std::vector<vecf64> zu_parsed;
+    std::vector<vecf64> zbx_parsed;
+    std::vector<vecf64> zbu_parsed;
     std::vector<vecf64> zg_parsed;
 
     u32* dims_mem;
