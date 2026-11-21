@@ -9,6 +9,7 @@
 #include <limits>
 extern "C" {
     #include <daocp.h>
+    #include <internal.h>
 }
 
 namespace py = pybind11;
@@ -16,6 +17,11 @@ using Array = py::array_t<f64, py::array::c_style | py::array::forcecast>;
 using vecu32 = std::vector<u32>;
 using vecf64 = std::vector<f64>;
 constexpr f64 f64INFINITY = std::numeric_limits<f64>::infinity();
+
+const f64* retain_data(std::vector<Array>& owners, const Array& array) {
+    owners.push_back(array);
+    return array.data();
+}
 
 bool check_symm(const f64* matrix, u32 n) {
     f64 scale = 1.0;
@@ -53,7 +59,7 @@ bool check_spd(const f64* matrix, u32 n, f64 regularization) {
 
 std::tuple<u32, u32> validate_and_parse_bounds(
     Array &l, Array &u, Array &Z_in, Array &z_in,
-    vecf64 &Z_out, vecf64 &z_out, vecu32 &idxe, u32 n
+    vecf64 &Z_out, vecf64 &z_out, vecu32 &idxb, vecu32 &idxe, u32 n
 ) {
     if (l.ndim() != 1)
         throw py::value_error("bounds must be described as 1D numpy arrays");
@@ -94,6 +100,7 @@ std::tuple<u32, u32> validate_and_parse_bounds(
                     throw py::value_error("linear slack penalties must be non-negative");
                 Z_out.push_back(1 / Z_data[i]); // Store the inverse of quadratic penalties
                 z_out.push_back(z_data[i]);
+                idxb.push_back(i);
                 ++nb;
             }
         }
@@ -101,6 +108,7 @@ std::tuple<u32, u32> validate_and_parse_bounds(
 }
 
 void validate_cost_data(
+    std::vector<Array> &owned_data,
     py::object RSQ, std::string name, 
     u32 rows, u32 cols, bool is_vector,
     bool required, bool symm, bool spd, 
@@ -121,7 +129,7 @@ void validate_cost_data(
         } else {
             if (RSQ_input.shape(0) != rows) throw py::value_error(name + " has incorrect dimensions"); 
         }
-        const f64* data = RSQ_input.data();
+        const f64* data = retain_data(owned_data, RSQ_input);
         if (symm && !check_symm(data, rows)) throw py::value_error(name + " must be symmetric.");
         if (spd && !check_spd(data, rows, -1e-16)) throw py::value_error(name + " must be positive definite.");
         for (u32 t=0; t<len; ++t) dst[t] = data;
@@ -137,12 +145,18 @@ void validate_cost_data(
             } else {
                 if (RSQ_input.shape(0) != rows) throw py::value_error(name + " has incorrect dimensions"); 
             }
-            const f64* data = RSQ_input.data();
+            const f64* data = retain_data(owned_data, RSQ_input);
             if (symm && !check_symm(data, rows)) throw py::value_error(name + " must be symmetric.");
             if (spd && !check_spd(data, rows, -1e-16)) throw py::value_error(name + " must be positive definite.");
             dst[t] = data; 
         }
     } else throw py::value_error(name + " has incorrect dimensions");
+}
+
+template <typename T_dst, typename T_src=T_dst>
+void nested_vector2pointer_vector(std::vector<T_dst*> &dst, std::vector<std::vector<T_src>> &src) {
+    dst.reserve(src.size());
+    for (u32 i=0; i<src.size(); ++i) dst.push_back((T_dst*) src[i].data());
 }
 
 class OCPsolver {
@@ -164,22 +178,33 @@ public:
         daocp_args_set_default(&args);
         if (!max_iter.is_none()) args.max_iter = max_iter.cast<u32>();
         if (!greedy.is_none() && greedy.cast<bool>()) args.selection = DAOCP_SELECT_GREEDY;
-        if (!pr_tol.is_none() && pr_tol.cast<f64>()) args.primal_tol = pr_tol;
-        if (!du_tol.is_none() && du_tol.cast<f64>()) args.dual_tol = du_tol;
+        if (!pr_tol.is_none() && pr_tol.cast<f64>()) args.primal_tol = pr_tol.cast<f64>();
+        if (!du_tol.is_none() && du_tol.cast<f64>()) args.dual_tol = du_tol.cast<f64>();
         if (!N || !args.max_iter)
             throw py::value_error("N and max_iter must be positive");
         if (!std::isfinite(args.primal_tol) || !std::isfinite(args.dual_tol) || args.primal_tol <= 0 || args.dual_tol <= 0)
             throw py::value_error("pr_tol and du_tol must be finite and positive");
         
         /**** Initialize vector members ****/
-        idxbxe.resize(N+1); idxbue.resize(N);
-        idxge.resize(N+1); Zbx_parsed.resize(N+1);
+        idxbx.resize(N+1); idxbxe.resize(N+1);
+        idxbu.resize(N); idxbue.resize(N); idxg.resize(N+1);
+        idxge.resize(N+1); nbxe.resize(N+1); nbue.resize(N); nge.resize(N+1);
         A_np.resize(N); B_np.resize(N); w_np.resize(N);
         R_np.resize(N); S_np.resize(N); Q_np.resize(N+1);
         r_np.resize(N); q_np.resize(N+1);
-        Zbu_parsed.resize(N+1); Zg_parsed.resize(N+1);
-        zbx_parsed.resize(N+1); zbu_parsed.resize(N+1);
-        zg_parsed.resize(N+1); 
+        lbx_ptr.resize(N+1); ubx_ptr.resize(N+1);
+        lbu_ptr.resize(N+1); ubu_ptr.resize(N+1);
+        C_ptr.resize(N+1); cl_ptr.resize(N+1); cu_ptr.resize(N+1);
+        Zbx_parsed.resize(N+1); Zbu_parsed.resize(N+1); 
+        Zg_parsed.resize(N+1); zbx_parsed.resize(N+1); 
+        zbu_parsed.resize(N+1); zg_parsed.resize(N+1); 
+
+        /**** NP ARRAYS TO KEEP ALIVE UNTIL THE CONSTRUCTOR RETURNS ****/
+        // This is only necessary because the arguments are py::object,
+        // and are (possibly) converted to continuous f64 arrays inside
+        // this constructor. We therefore in general need to preserve
+        // the result of Array::ensure().
+        std::vector<Array> owned_data;
 
         /**** PARSE DYNAMICS ****/
         Array A_input = Array::ensure(A);
@@ -201,16 +226,20 @@ public:
         const u32 nx = static_cast<u32>(state_dim);
         const u32 nu = static_cast<u32>(input_dim);
         // Read A
-        if (A_input.ndim() == 2) for (u32 t=0; t<N; ++t) A_np[t] = A_input.data();
-        else {
+        if (A_input.ndim() == 2) {
+           const f64* A_data = retain_data(owned_data, A_input);
+           for (u32 t=0; t<N; ++t) A_np[t] = A_data;
+        } else {
             py::sequence A_list = py::reinterpret_borrow<py::sequence>(A);
-            for (u32 t=0; t<N; ++t) A_np[t] = Array::ensure(A_list[t]).data();
+            for (u32 t=0; t<N; ++t) A_np[t] = retain_data(owned_data, Array::ensure(A_list[t]));
         }
         // Read B
-        if (B_input.ndim() == 2) for (u32 t=0; t<N; ++t) B_np[t] = B_input.data();
-        else {
+        if (B_input.ndim() == 2) {
+            const f64* B_data = retain_data(owned_data, B_input);
+            for (u32 t=0; t<N; ++t) B_np[t] = B_data;
+        } else {
             py::sequence B_list = py::reinterpret_borrow<py::sequence>(B);
-            for (u32 t=0; t<N; ++t) B_np[t] = Array::ensure(B_list[t]).data();
+            for (u32 t=0; t<N; ++t) B_np[t] = retain_data(owned_data, Array::ensure(B_list[t]));
         }
         // Read w
         if (w.is_none()) for (u32 t=0; t<N; ++t) w_np[t] = NULL;
@@ -220,14 +249,15 @@ public:
 
             if (w_input.ndim() == 1) {
                 if (w_input.shape(0) != nx) throw py::value_error("w must be (nx,)");
-                for (u32 t=0; t<N; ++t) w_np[t] = w_input.data();
+                const f64* w_data = retain_data(owned_data, w_input);
+                for (u32 t=0; t<N; ++t) w_np[t] = w_data;
             } else if (w_input.ndim() == 2) {
                 py::sequence w_list = py::reinterpret_borrow<py::sequence>(w);
                 if (!(py::len(w_list) == N)) throw py::value_error("w should be a list of length " + std::to_string(N));
                 for (u32 t=0; t<N; ++t) {
                     Array w_input = Array::ensure(w_list[t]);
                     if (w_input.shape(0) != nx) throw py::value_error("w must be (nx,)");
-                    w_np[t] = w_input.data();
+                    w_np[t] = retain_data(owned_data, w_input);
                 }
             } else throw py::value_error("w has incorrect dimensions");
         }
@@ -254,11 +284,11 @@ public:
         COMPLEMENTS R[t] + B[t]'P[t+1]B[t] ARE POSITIVE DEFINITE. 
         WE'LL SOON DO THAT.
         ************/
-        validate_cost_data(R, "R", nu, nu, false, true, true, true, R_np, N);
-        validate_cost_data(Q, "Q", nx, nx, false, false, true, false, Q_np, N+1);
-        validate_cost_data(S, "S", nx, nu, false, false, false, false, S_np, N);
-        validate_cost_data(r, "r", nu, 0, true, false, false, false, r_np, N);
-        validate_cost_data(q, "q", nx, 0, true, false, false, false, q_np, N+1);
+        validate_cost_data(owned_data, R, "R", nu, nu, false, true, true, true, R_np, N);
+        validate_cost_data(owned_data, Q, "Q", nx, nx, false, false, true, false, Q_np, N+1);
+        validate_cost_data(owned_data, S, "S", nx, nu, false, false, false, false, S_np, N);
+        validate_cost_data(owned_data, r, "r", nu, 0, true, false, false, false, r_np, N);
+        validate_cost_data(owned_data, q, "q", nx, 0, true, false, false, false, q_np, N+1);
         
         /**** PARSE STATE BOUNDS ****/
         dims.nbx[0] = dims.ne[0] = 0;
@@ -284,16 +314,24 @@ public:
             auto nbne_tuple = validate_and_parse_bounds(
                 lbx_check, ubx_check, Zbx.is_none() ? Zbx_default : Zbx_check, 
                 zbx.is_none() ? zbx_default : zbx_check, 
-                Zbx_parsed[1], zbx_parsed[1], idxbxe[1], nx
+                Zbx_parsed[1], zbx_parsed[1], idxbx[1], idxbxe[1], nx
             );
             u32 nbx = std::get<0>(nbne_tuple);
             u32 nbxe = std::get<1>(nbne_tuple);
             
+            for (u32 t=1; t<N+1; ++t) this->nbxe[t] = nbxe;
             for (u32 t=1; t<N+1; ++t) dims.nbx[t] = nbx;
             for (u32 t=1; t<N+1; ++t) dims.ne[t] = nbxe;
             for (u32 t=2; t<N+1; ++t) {
-                idxbxe[t] = idxbxe[1];
+                idxbx[t] = idxbx[1]; idxbxe[t] = idxbxe[1];
                 Zbx_parsed[t] = Zbx_parsed[1]; zbx_parsed[t] = zbx_parsed[1];
+            }
+            lbx_ptr[0] = ubx_ptr[0] = NULL;
+            const f64* lbx_data = retain_data(owned_data, lbx_check);
+            const f64* ubx_data = retain_data(owned_data, ubx_check);
+            for (u32 t=1; t<N+1; ++t) {
+                lbx_ptr[t] = lbx_data;   
+                ubx_ptr[t] = ubx_data;
             }
         } else if (!lbx.is_none()) { // lbx is a list
             if (!py::isinstance<py::sequence>(lbx))
@@ -341,11 +379,14 @@ public:
 
                 auto nbne_tuple = validate_and_parse_bounds(
                     lbx_check, ubx_check, Zbx_in, zbx_in,
-                    Zbx_parsed[t+1], zbx_parsed[t+1], idxbxe[t+1], nx
+                    Zbx_parsed[t+1], zbx_parsed[t+1], idxbx[t+1], idxbxe[t+1], nx
                 );
                 dims.nbx[t+1] = std::get<0>(nbne_tuple);
-                dims.ne[t+1] = std::get<1>(nbne_tuple);
+                dims.ne[t+1] = this->nbxe[t+1] = std::get<1>(nbne_tuple);
+                lbx_ptr[t+1] = retain_data(owned_data, lbx_check);
+                ubx_ptr[t+1] = retain_data(owned_data, ubx_check);
             }
+            lbx_ptr[0] = ubx_ptr[0] = NULL;
         } else {
             if (!ubx.is_none())
                 throw py::value_error("If lbx is unspecified, so must be ubx.");
@@ -378,16 +419,23 @@ public:
             auto nbne_tuple = validate_and_parse_bounds(
                 lbu_check, ubu_check, Zbu.is_none() ? Zbu_default : Zbu_check, 
                 zbu.is_none() ? zbu_default : zbu_check, 
-                Zbu_parsed[0], zbu_parsed[0], idxbue[0], nu
+                Zbu_parsed[0], zbu_parsed[0], idxbu[0], idxbue[0], nu
             );
             u32 nbu = std::get<0>(nbne_tuple);
             u32 nbue = std::get<1>(nbne_tuple);
             
+            for (u32 t=0; t<N; ++t) this->nbue[t] = nbue;
             for (u32 t=0; t<N; ++t) dims.nbu[t] = nbu;
             for (u32 t=0; t<N; ++t) dims.ne[t] += nbue;
             for (u32 t=1; t<N; ++t) {
-                idxbue[t] = idxbue[0];
+                idxbu[t] = idxbu[0]; idxbue[t] = idxbue[0];
                 Zbu_parsed[t] = Zbu_parsed[0]; zbu_parsed[t] = zbu_parsed[0];
+            }
+            const f64* lbu_data = retain_data(owned_data, lbu_check);
+            const f64* ubu_data = retain_data(owned_data, ubu_check);
+            for (u32 t=0; t<N; ++t) {
+                lbu_ptr[t] = lbu_data;
+                ubu_ptr[t] = ubu_data;
             }
         } else if (!lbu.is_none()) { // lbu is a list
             if (!py::isinstance<py::sequence>(lbu))
@@ -435,10 +483,12 @@ public:
 
                 auto nbne_tuple = validate_and_parse_bounds(
                     lbu_check, ubu_check, Zbu_in, zbu_in,
-                    Zbu_parsed[t], zbu_parsed[t], idxbue[t], nu
+                    Zbu_parsed[t], zbu_parsed[t], idxbu[t], idxbue[t], nu
                 );
                 dims.nbu[t] = std::get<0>(nbne_tuple);
-                dims.ne[t] += std::get<1>(nbne_tuple);
+                dims.ne[t] += this->nbue[t] = std::get<1>(nbne_tuple);
+                lbu_ptr[t] = retain_data(owned_data, lbu_check);
+                ubu_ptr[t] = retain_data(owned_data, ubu_check);
             }
         } else {
             if (!ubu.is_none())
@@ -453,7 +503,7 @@ public:
             Array C_check = Array::ensure(C);
             if (!cu_check || cu_check.ndim() != 1 || !C_check || C_check.ndim() != 2)
                 throw py::value_error("when c_l is specified as a single numpy array, so must be c_u and C");
-            if (C_check.shape(0) |= nu+nx)
+            if (C_check.shape(1) != nu+nx)
                 throw py::value_error("C must be a (ng, nx+nu) matrix.");
             // Check that slack penalties are valid objects.
             Array Zg_check = Array::ensure(Zg);
@@ -473,16 +523,25 @@ public:
             auto nbne_tuple = validate_and_parse_bounds(
                 cl_check, cu_check, Zg.is_none() ? Zg_default : Zg_check, 
                 zg.is_none() ? zg_default : zg_check, 
-                Zg_parsed[0], zg_parsed[0], idxge[0], ng
+                Zg_parsed[0], zg_parsed[0], idxg[0], idxge[0], ng
             );
             u32 ng_actual = std::get<0>(nbne_tuple);
             u32 nge = std::get<1>(nbne_tuple);
             
+            for (u32 t=0; t<N+1; ++t) this->nge[t] = nge;
             for (u32 t=0; t<N+1; ++t) dims.ng[t] = ng_actual;
             for (u32 t=0; t<N+1; ++t) dims.ne[t] += nge;
             for (u32 t=1; t<N+1; ++t) {
-                idxge[t] = idxge[0];
+                idxg[t] = idxg[0]; idxge[t] = idxge[0];
                 Zg_parsed[t] = Zg_parsed[0]; zg_parsed[t] = zg_parsed[0];
+            }
+            const f64* C_data = retain_data(owned_data, C_check);
+            const f64* cl_data = retain_data(owned_data, cl_check);
+            const f64* cu_data = retain_data(owned_data, cu_check);
+            for (u32 t=0; t<N+1; ++t) {
+                C_ptr[t] = C_data;
+                cl_ptr[t] = cl_data;
+                cu_ptr[t] = cu_data;
             }
         } else if (!c_l.is_none()) { // c_l is a list
             if (!py::isinstance<py::sequence>(c_l))
@@ -521,7 +580,7 @@ public:
             u32 ng_max = 0;
             for (u32 t=0; t<N+1; ++t) {
                 Array tmp = Array::ensure(C_list[t]);
-                if (!tmp || tmp.ndim() != 2 || tmp.shape(1) != nx+(t==N ? nu : 0)) 
+                if (!tmp || tmp.ndim() != 2 || tmp.shape(1) != nx+(t!=N ? nu : 0)) 
                     throw py::value_error("C must be a list of (ng, nx+nu) numpy arrays");
                 if (tmp.shape(0) > ng_max) ng_max = tmp.shape(0);
             }
@@ -568,10 +627,13 @@ public:
 
                 auto nbne_tuple = validate_and_parse_bounds(
                     cl_check, cu_check, Zg_in, zg_in,
-                    Zg_parsed[t], zg_parsed[t], idxge[t], ng
+                    Zg_parsed[t], zg_parsed[t], idxg[t], idxge[t], ng
                 );
                 dims.ng[t] = std::get<0>(nbne_tuple);
-                dims.ne[t] += std::get<1>(nbne_tuple);
+                dims.ne[t] += this->nge[t] = std::get<1>(nbne_tuple);
+                C_ptr[t] = retain_data(owned_data, C_check);
+                cl_ptr[t] = retain_data(owned_data, cl_check);
+                cu_ptr[t] = retain_data(owned_data, cu_check);
             }
         } else {
             if (!c_u.is_none())
@@ -580,6 +642,50 @@ public:
                 throw py::value_error("C matrices were supplied with no upper-lower bounds.");
             for (u32 t=0; t<N+1; ++t) dims.ng[t] = 0;
         }
+
+        /**** PARSE x0 ****/
+        if (x0.is_none()) x0_np = NULL;
+        else {
+            Array x0_input = Array::ensure(x0);
+            if (!x0_input || x0_input.ndim() != 1 || x0_input.shape(0) != nx)
+                throw py::value_error("x0 must be either None or a (nx,) numpy array.");
+            x0_np = retain_data(owned_data, x0_input);
+        }
+
+        /**** ALLOCATE AND INITIALIZE QP ****/
+        qp_mem = malloc(daocp_qp_memsize(&dims));
+        daocp_qp_memory_assign(&dims, &qp, qp_mem);
+        // Obtain C arrays from std::vector storage
+        nested_vector2pointer_vector<u32>(idxbx_ptr, idxbx);
+        nested_vector2pointer_vector<u32>(idxbxe_ptr, idxbxe);
+        nested_vector2pointer_vector<u32>(idxbu_ptr, idxbu);
+        nested_vector2pointer_vector<u32>(idxbue_ptr, idxbue);
+        nested_vector2pointer_vector<u32>(idxg_ptr, idxg);
+        nested_vector2pointer_vector<u32>(idxge_ptr, idxge);
+        nested_vector2pointer_vector<const f64, f64>(Zbx_ptr, Zbx_parsed);
+        nested_vector2pointer_vector<const f64, f64>(Zbu_ptr, Zbu_parsed);
+        nested_vector2pointer_vector<const f64, f64>(Zg_ptr, Zg_parsed);
+        nested_vector2pointer_vector<const f64, f64>(zbx_ptr, zbx_parsed);
+        nested_vector2pointer_vector<const f64, f64>(zbu_ptr, zbu_parsed);
+        nested_vector2pointer_vector<const f64, f64>(zg_ptr, zg_parsed);
+        daocp_qp_memory_init(&dims, &qp, x0_np, A_np.data(), B_np.data(), w_np.data(),
+                R_np.data(), S_np.data(), Q_np.data(), r_np.data(), q_np.data(),
+                lbx_ptr.data(), ubx_ptr.data(), lbu_ptr.data(), ubu_ptr.data(),
+                C_ptr.data(), cl_ptr.data(), cu_ptr.data(), Zbx_ptr.data(),
+                Zbu_ptr.data(), Zg_ptr.data(), zbx_ptr.data(), zbu_ptr.data(),
+                zg_ptr.data(), idxbx_ptr.data(), idxbxe_ptr.data(), idxbu_ptr.data(),
+                idxbue_ptr.data(), idxg_ptr.data(), idxge_ptr.data(), nbxe.data(),
+                nbue.data(), nge.data()
+        );
+
+        /**** ALLOCATE AND INITIALIZE WORKSPACE ****/
+        ws_mem = malloc(daocp_workspace_memsize(&dims));
+        daocp_workspace_memory_assign(&dims, &qp, ws_mem);
+        auto start = std::chrono::high_resolution_clock::now();
+        daocp_solve_riccati((daocp_workspace*) ws_mem, &qp);
+        if (qp.x0 != NULL) daocp_solve_lqr((daocp_workspace*) ws_mem, &qp); 
+        auto end = std::chrono::high_resolution_clock::now();
+        setup_time = std::chrono::duration<f64, std::milli>(end-start).count();
     }
     ~OCPsolver() {
         if (dims_mem) free(dims_mem);
@@ -587,12 +693,25 @@ public:
         if (ws_mem) free(ws_mem);
     }
 private:
-    // hpipm-like information not contained in DAOCP's qp.
+    // Constraint parsing information
+    std::vector<vecu32> idxbx;
     std::vector<vecu32> idxbxe;
+    std::vector<vecu32> idxbu;
     std::vector<vecu32> idxbue;
+    std::vector<vecu32> idxg;
     std::vector<vecu32> idxge;
+    std::vector<u32> nbxe;
+    std::vector<u32> nbue;
+    std::vector<u32> nge;
+    std::vector<u32*> idxbx_ptr;
+    std::vector<u32*> idxbxe_ptr;
+    std::vector<u32*> idxbu_ptr;
+    std::vector<u32*> idxbue_ptr;
+    std::vector<u32*> idxg_ptr;
+    std::vector<u32*> idxge_ptr;
 
     // Pointers to numpy dynamics data
+    const f64* x0_np;
     std::vector<const f64*> A_np;
     std::vector<const f64*> B_np;
     std::vector<const f64*> w_np;
@@ -604,6 +723,15 @@ private:
     std::vector<const f64*> r_np;
     std::vector<const f64*> q_np;
 
+    // Pointers to constraints data
+    std::vector<const f64*> lbx_ptr;
+    std::vector<const f64*> ubx_ptr;
+    std::vector<const f64*> lbu_ptr;
+    std::vector<const f64*> ubu_ptr;
+    std::vector<const f64*> C_ptr;
+    std::vector<const f64*> cl_ptr;
+    std::vector<const f64*> cu_ptr;
+
     // Slack data
     std::vector<vecf64> Zbx_parsed;
     std::vector<vecf64> Zbu_parsed;
@@ -611,6 +739,12 @@ private:
     std::vector<vecf64> zbx_parsed;
     std::vector<vecf64> zbu_parsed;
     std::vector<vecf64> zg_parsed;
+    std::vector<const f64*> Zbx_ptr;
+    std::vector<const f64*> Zbu_ptr;
+    std::vector<const f64*> Zg_ptr;
+    std::vector<const f64*> zbx_ptr;
+    std::vector<const f64*> zbu_ptr;
+    std::vector<const f64*> zg_ptr;
 
     u32* dims_mem;
     void* qp_mem;
