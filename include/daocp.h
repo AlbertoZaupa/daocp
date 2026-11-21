@@ -187,10 +187,12 @@ void daocp_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp,
     f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
     f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu);
 void daocp_update_problem(daocp_workspace* wrk, daocp_qp* qp,
-    f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
-    f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
-    f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,
-    u32 discard_ws);
+    const f64* x0, const f64** A, const f64** B, const f64** w, 
+    const f64** R, const f64** S, const f64** Q, const f64** r, 
+    const f64** q, const f64** lbx, const f64** ubx, const f64** lbu,
+    const f64** ubu, const f64** C, const f64** cl, const f64** cu, 
+    u32** idxbx, u32** idxbxe, u32** idxbu, u32** idxbue, u32** idxg,
+    u32** idxge, u32* nbxe, u32* nbue, u32* nge, u32 discard_ws);
 daocp_status daocp_workspace_status(daocp_workspace* ws);
 u32 daocp_workspace_iterations(daocp_workspace* ws);
 

@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Alberto Zaupa
+ * SPDX-License-Identifier: MIT
+ * See LICENSE in the project root for license information.
+ */
+
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <cmath>
@@ -153,6 +159,31 @@ void validate_cost_data(
     } else throw py::value_error(name + " has incorrect dimensions");
 }
 
+void update_field(
+    std::vector<Array> &owned_data, py::object &field, 
+    std::string &name, u32 base_dims, std::vector<const f64*> &ptr_list,
+    u32 rows, u32 cols, bool check_rows, bool check_cols,
+    u32 list_start, u32 list_len
+) {
+    Array input = Array::ensure(field);
+    if (!input || (!field.is_none() && input.ndim() != base_dims && input.ndim() != base_dims+1))
+        throw py::value_error(name + " must be either a " + std::to_string(base_dims) + "-D array or a list of such.");
+    if (field.is_none()) for (u32 t=list_start; t<list_len; ++t) ptr_list[t] = NULL;
+    else if (field.ndim() == base_dim) {
+        const f64* data = retain_data(owned_data, input);
+        for (u32 t=list_start; t<list_len; ++t) ptr_list[t] = data;
+    } else {
+        py::sequence input_list = py::reinterpret_borrow<py::sequence>(input);
+        if (!(py::len(input_list) == list_len-list_start)) throw py::value_error(name + " should be a list of length " + std::to_string(list_len-list_start));
+        for (u32 t=list_start; t<list_len; ++t) {
+            Array input_t = Array::ensure(input_list[t]);
+            if ((check_rows && input_t.shape(0) != rows) || (check_cols && input_t.shape(1) != cols))
+                throw py::value_error(name + " has incorrect dimensions.");
+            ptr_list[t] = retain_data(owned_data, Array::ensure(input_list[t]));
+        }
+    }
+}
+
 template <typename T_dst, typename T_src=T_dst>
 void nested_vector2pointer_vector(std::vector<T_dst*> &dst, std::vector<std::vector<T_src>> &src) {
     dst.reserve(src.size());
@@ -189,9 +220,9 @@ public:
         idxbx.resize(N+1); idxbxe.resize(N+1);
         idxbu.resize(N); idxbue.resize(N); idxg.resize(N+1);
         idxge.resize(N+1); nbxe.resize(N+1); nbue.resize(N); nge.resize(N+1);
-        A_np.resize(N); B_np.resize(N); w_np.resize(N);
-        R_np.resize(N); S_np.resize(N); Q_np.resize(N+1);
-        r_np.resize(N); q_np.resize(N+1);
+        A_ptr.resize(N); B_ptr.resize(N); w_ptr.resize(N);
+        R_ptr.resize(N); S_ptr.resize(N); Q_ptr.resize(N+1);
+        r_ptr.resize(N); q_ptr.resize(N+1);
         lbx_ptr.resize(N+1); ubx_ptr.resize(N+1);
         lbu_ptr.resize(N+1); ubu_ptr.resize(N+1);
         C_ptr.resize(N+1); cl_ptr.resize(N+1); cu_ptr.resize(N+1);
@@ -228,21 +259,21 @@ public:
         // Read A
         if (A_input.ndim() == 2) {
            const f64* A_data = retain_data(owned_data, A_input);
-           for (u32 t=0; t<N; ++t) A_np[t] = A_data;
+           for (u32 t=0; t<N; ++t) A_ptr[t] = A_data;
         } else {
             py::sequence A_list = py::reinterpret_borrow<py::sequence>(A);
-            for (u32 t=0; t<N; ++t) A_np[t] = retain_data(owned_data, Array::ensure(A_list[t]));
+            for (u32 t=0; t<N; ++t) A_ptr[t] = retain_data(owned_data, Array::ensure(A_list[t]));
         }
         // Read B
         if (B_input.ndim() == 2) {
             const f64* B_data = retain_data(owned_data, B_input);
-            for (u32 t=0; t<N; ++t) B_np[t] = B_data;
+            for (u32 t=0; t<N; ++t) B_ptr[t] = B_data;
         } else {
             py::sequence B_list = py::reinterpret_borrow<py::sequence>(B);
-            for (u32 t=0; t<N; ++t) B_np[t] = retain_data(owned_data, Array::ensure(B_list[t]));
+            for (u32 t=0; t<N; ++t) B_ptr[t] = retain_data(owned_data, Array::ensure(B_list[t]));
         }
         // Read w
-        if (w.is_none()) for (u32 t=0; t<N; ++t) w_np[t] = NULL;
+        if (w.is_none()) for (u32 t=0; t<N; ++t) w_ptr[t] = NULL;
         else {
             Array w_input = Array::ensure(w);
             if (!w_input) throw py::value_error("w must be either a 1D numpy array, a list or a 2D numpy array");
@@ -250,14 +281,14 @@ public:
             if (w_input.ndim() == 1) {
                 if (w_input.shape(0) != nx) throw py::value_error("w must be (nx,)");
                 const f64* w_data = retain_data(owned_data, w_input);
-                for (u32 t=0; t<N; ++t) w_np[t] = w_data;
+                for (u32 t=0; t<N; ++t) w_ptr[t] = w_data;
             } else if (w_input.ndim() == 2) {
                 py::sequence w_list = py::reinterpret_borrow<py::sequence>(w);
                 if (!(py::len(w_list) == N)) throw py::value_error("w should be a list of length " + std::to_string(N));
                 for (u32 t=0; t<N; ++t) {
                     Array w_input = Array::ensure(w_list[t]);
                     if (w_input.shape(0) != nx) throw py::value_error("w must be (nx,)");
-                    w_np[t] = retain_data(owned_data, w_input);
+                    w_ptr[t] = retain_data(owned_data, w_input);
                 }
             } else throw py::value_error("w has incorrect dimensions");
         }
@@ -284,11 +315,11 @@ public:
         COMPLEMENTS R[t] + B[t]'P[t+1]B[t] ARE POSITIVE DEFINITE. 
         WE'LL SOON DO THAT.
         ************/
-        validate_cost_data(owned_data, R, "R", nu, nu, false, true, true, true, R_np, N);
-        validate_cost_data(owned_data, Q, "Q", nx, nx, false, false, true, false, Q_np, N+1);
-        validate_cost_data(owned_data, S, "S", nx, nu, false, false, false, false, S_np, N);
-        validate_cost_data(owned_data, r, "r", nu, 0, true, false, false, false, r_np, N);
-        validate_cost_data(owned_data, q, "q", nx, 0, true, false, false, false, q_np, N+1);
+        validate_cost_data(owned_data, R, "R", nu, nu, false, true, true, true, R_ptr, N);
+        validate_cost_data(owned_data, Q, "Q", nx, nx, false, false, true, false, Q_ptr, N+1);
+        validate_cost_data(owned_data, S, "S", nx, nu, false, false, false, false, S_ptr, N);
+        validate_cost_data(owned_data, r, "r", nu, 0, true, false, false, false, r_ptr, N);
+        validate_cost_data(owned_data, q, "q", nx, 0, true, false, false, false, q_ptr, N+1);
         
         /**** PARSE STATE BOUNDS ****/
         dims.nbx[0] = dims.ne[0] = 0;
@@ -601,13 +632,13 @@ public:
         /**** PARSE x0 ****/
         if (x0.is_none()) {
             is_initialized = false;
-            x0_np = NULL;
+            x0_ptr = NULL;
         } else {
             is_initialized = true;
             Array x0_input = Array::ensure(x0);
             if (!x0_input || x0_input.ndim() != 1 || x0_input.shape(0) != nx)
                 throw py::value_error("x0 must be either None or a (nx,) numpy array.");
-            x0_np = retain_data(owned_data, x0_input);
+            x0_ptr = retain_data(owned_data, x0_input);
         }
 
         /**** ALLOCATE AND INITIALIZE QP ****/
@@ -626,8 +657,8 @@ public:
         nested_vector2pointer_vector<const f64, f64>(zbx_ptr, zbx_parsed);
         nested_vector2pointer_vector<const f64, f64>(zbu_ptr, zbu_parsed);
         nested_vector2pointer_vector<const f64, f64>(zg_ptr, zg_parsed);
-        daocp_qp_memory_init(&dims, &qp, x0_np, A_np.data(), B_np.data(), w_np.data(),
-                R_np.data(), S_np.data(), Q_np.data(), r_np.data(), q_np.data(),
+        daocp_qp_memory_init(&dims, &qp, x0_ptr, A_ptr.data(), B_ptr.data(), w_ptr.data(),
+                R_ptr.data(), S_ptr.data(), Q_ptr.data(), r_ptr.data(), q_ptr.data(),
                 lbx_ptr.data(), ubx_ptr.data(), lbu_ptr.data(), ubu_ptr.data(),
                 C_ptr.data(), cl_ptr.data(), cu_ptr.data(), Zbx_ptr.data(),
                 Zbu_ptr.data(), Zg_ptr.data(), zbx_ptr.data(), zbu_ptr.data(),
@@ -645,6 +676,111 @@ public:
         auto end = std::chrono::high_resolution_clock::now();
         setup_time = std::chrono::duration<f64, std::milli>(end-start).count();
     }
+
+    void update(py::object x0, py::object A, py::object B, py::object w,
+              py::object Q, py::object R, py::object S,
+              py::object q, py::object r,
+              py::object lbx, py::object ubx,
+              py::object lbu, py::object ubu,
+              py::object C, py::object c_l, py::object c_u)
+    {
+        /* 
+        Data that might go out of scope but should not 
+        be dropped before we return 
+        */
+        std::vector<Array> owned_data;
+        
+        /**** UPDATE x0 ****/
+        if (x0.is_none() && !is_initialized) 
+            throw py::value_error("initialize x0 either upon solver instantiation or on the first update.");
+        else if (x0.is_none()) x0_ptr = NULL;
+        else {
+            is_initialized = true;
+            Array x0_input = Array::ensure(x0);
+            if (!x0_input || x0_input.ndim() != 1 || x0_input.shape(0) != nx)
+                throw py::value_error("x0 must be either None or a (nx,) numpy array.");
+            x0_ptr = retain_data(owned_data, x0_input);
+        }
+
+        /**** UPDATE DYNAMICS ****/
+        update_field(owned_data, A, "A", 2, A_ptr, dims.nx, dims.nx, true, true, 0, dims.N);
+        update_field(owned_data, B, "B", 2, B_ptr, dims.nx, dims.nu, true, true, 0, dims.N);
+        update_field(owned_data, w, "w", 1, A_ptr, dims.nx, 0, true, false, 0, dims.N);
+        /**** UPDATE COST ****/
+        update_field(owned_data, R, "R", 2, R_ptr, dims.nu, dims.nu, true, true, 0, dims.N);
+        update_field(owned_data, S, "S", 2, S_ptr, dims.nx, dims.nu, true, true, 0, dims.N);
+        update_field(owned_data, Q, "Q", 2, Q_ptr, dims.nx, dims.nx, true, true, 0, dims.N+1);
+        update_field(owned_data, r, "r", 1, r_ptr, dims.nu, 0, true, false, 0, dims.N);
+        update_field(owned_data, q, "q", 1, q_ptr, dims.nx, 0, true, false, 0, dims.N+1);
+        /**** UPDATE CONSTRAINTS ****/
+        update_constraints(owned_data, lbx, "lbx", 1, lbx_ptr, dims.nx, 0, true, false, 1, dims.N+1);
+        update_constraints(owned_data, ubx, "ubx", 1, ubx_ptr, dims.nx, 0, true, false, 1, dims.N+1);
+        update_constraints(owned_data, lbu, "lbu", 1, lbu_ptr, dims.nu, 0, true, false, 0, dims.N);
+        update_constraints(owned_data, ubu, "ubu", 1, ubu_ptr, dims.nu, 0, true, false, 0, dims.N);
+        update_constraints(owned_data, cl, "cl", 1, cl_ptr, 0, 0, false, false, 0, dims.N+1);
+        update_constraints(owned_data, cu, "cu", 1, cu_ptr, 0, 0, false, false, 0, dims.N+1);
+
+        /**** C is checked separately ****/
+        Array C_input = Array::ensure(C);
+        if (!C_input || (!C.is_none() && C_input.ndim() != 3))
+            throw py::value_error("C must be a list of 2D arrays.");
+        if (C.is_none()) for (u32 t=0; t<dims.N+1; ++t) C_ptr[t] = NULL;
+        else {
+            py::sequence C_list = py::reinterpret_borrow<py::sequence>(C_input);
+            if (!(py::len(C_list) == N+1)) throw py::value_error("C should be a list of length N+1");
+            for (u32 t=0; t<N+1; ++t) {
+                Array Ct = Array::ensure(C_list[t]);
+                if (t==0 && Ct.shape(1) != dims.nu)
+                    throw py::value_error("C[0] should have nu columns.");
+                else if (t==N && Ct.shape(1) != dims.nx)
+                    throw py::value_error("C[N] should have nx columns.");
+                else if (Ct.shape(1) != dims.nx+dims.nu)
+                    throw py::value_error("C[t] should have nx+nu columns for t=1,...,N-1.");
+                ptr_list[t] = retain_data(owned_data, Ct);
+            }
+        }
+
+        daocp_update_problem(&wrk, &qp, x0, A_ptr.data(), B_ptr.data(), w_ptr.data(), R_ptr.data(), 
+            S_ptr.data(), Q_ptr.data(), lbx_ptr.data(), ubx_ptr.data(), lbu_ptr.data(), 
+            ubu_ptr.data(), C_ptr.data(), cl_ptr.data(), cu_ptr.data(), idxbx_ptr.data(), 
+            idxbxe_ptr.data(), idxbu_ptr.data(), idxbue_ptr.data(), idxg_ptr.data(),
+            idxge_ptr.data(), nbxe.data(), nbue.data(), nge.data());
+    }
+
+    void update_affine_terms(
+        py::object x0, py::object q, py::object r, py::object lbx,
+        py::object ubx, py::object lbu, py::object ubu,
+        py::object cl, py::object cu
+    ) {
+        /* 
+        Data that might go out of scope but should not 
+        be dropped before we return 
+        */
+        std::vector<Array> owned_data;
+        
+        /**** UPDATE x0 ****/
+        if (x0.is_none() && !is_initialized) 
+            throw py::value_error("initialize x0 either upon solver instantiation or on the first update.");
+        else if (x0.is_none()) x0_ptr = NULL;
+        else {
+            is_initialized = true;
+            Array x0_input = Array::ensure(x0);
+            if (!x0_input || x0_input.ndim() != 1 || x0_input.shape(0) != nx)
+                throw py::value_error("x0 must be either None or a (nx,) numpy array.");
+            x0_ptr = retain_data(owned_data, x0_input);
+        }
+        update_field(owned_data, r, "r", 1, r_ptr, dims.nu, 0, true, false, 0, dims.N);
+        update_field(owned_data, q, "q", 1, q_ptr, dims.nx, 0, true, false, 0, dims.N+1);
+        update_constraints(owned_data, lbx, "lbx", 1, lbx_ptr, dims.nx, 0, true, false, 1, dims.N+1);
+        update_constraints(owned_data, ubx, "ubx", 1, ubx_ptr, dims.nx, 0, true, false, 1, dims.N+1);
+        update_constraints(owned_data, lbu, "lbu", 1, lbu_ptr, dims.nu, 0, true, false, 0, dims.N);
+        update_constraints(owned_data, ubu, "ubu", 1, ubu_ptr, dims.nu, 0, true, false, 0, dims.N);
+        update_constraints(owned_data, cl, "cl", 1, cl_ptr, 0, 0, false, false, 0, dims.N+1);
+        update_constraints(owned_data, cu, "cu", 1, cu_ptr, 0, 0, false, false, 0, dims.N+1);
+        daocp_update_affine_terms(&wrk, &qp, x0, r_ptr.data(), q_ptr.data(), lbx_ptr.data(),
+            ubx_ptr.data(), lbu_ptr.data(), ubu_ptr.data(), cl_ptr.data(), cu_ptr.data());
+    }
+
     ~OCPsolver() {
         if (dims_mem) free(dims_mem);
         if (qp_mem) free(qp_mem);
@@ -670,17 +806,17 @@ private:
     std::vector<u32*> idxge_ptr;
 
     // Pointers to numpy dynamics data
-    const f64* x0_np;
-    std::vector<const f64*> A_np;
-    std::vector<const f64*> B_np;
-    std::vector<const f64*> w_np;
+    const f64* x0_ptr;
+    std::vector<const f64*> A_ptr;
+    std::vector<const f64*> B_ptr;
+    std::vector<const f64*> w_ptr;
 
     // Pointers to numpy cost data
-    std::vector<const f64*> R_np;
-    std::vector<const f64*> Q_np;
-    std::vector<const f64*> S_np;
-    std::vector<const f64*> r_np;
-    std::vector<const f64*> q_np;
+    std::vector<const f64*> R_ptr;
+    std::vector<const f64*> Q_ptr;
+    std::vector<const f64*> S_ptr;
+    std::vector<const f64*> r_ptr;
+    std::vector<const f64*> q_ptr;
 
     // Pointers to constraints data
     std::vector<const f64*> lbx_ptr;
@@ -754,8 +890,10 @@ PYBIND11_MODULE(daocp, module) {
              py::arg("zbu") = py::none(), py::arg("zg") = py::none())
         .def_readonly("setup_time", &OCPsolver::setup_time)
         .def("solve", &OCPsolver::solve)
-        .def("update", &OCPsolver::update,
-             py::arg("x0"), py::arg("q") = py::none(), py::arg("r") = py::none())
+        .def("update_affine_terms", &OCPsolver::update_affine_terms,
+             py::arg("x0") = py::none(), py::arg("q") = py::none(), py::arg("r") = py::none(),
+             py::arg("lbx") = py::none(), py::arg("ubx") = py::none(), py::arg("lbu") = py::none(),
+             py::arg("ubu") = py::none(), py::arg("cl") = py::none(), py::arg("cu") = py::none())
         .def("update", &OCPsolver::update_full, py::kw_only(),
              py::arg("A"), py::arg("B"), py::arg("w") = py::none(),
              py::arg("Q") = py::none(), py::arg("R"),
