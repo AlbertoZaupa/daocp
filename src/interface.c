@@ -355,7 +355,7 @@ u32 daocp_workspace_memsize(daocp_dims* dims) {
     // Should be DAOCP_MIN(nin, nu_tot+n_soft_constraints)
     u32 W_stride = nin+1U;
     u32 max_nx_nu = DAOCP_MAX(max_nx, max_nu);
-    u32 size = sizeof(daocp_workspace);
+    u32 size = 0;
 
     // BLASFEO descriptors.
     size += 6 * N * sizeof(struct blasfeo_dmat);
@@ -456,7 +456,7 @@ static daocp_constraint_type daocp_constraint_type_at(
     return DAOCP_ONLY_X;
 }
 
-void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory)
+void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspace* wrk, void* memory)
 {
     u32 N = dims->N;
     u32 nx_tot, nu_tot, nb_tot, ng_tot, ne_tot, max_nx, max_nu;
@@ -470,10 +470,8 @@ void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory)
     u32 W_stride = nin+1U;
     u32 max_nx_nu = DAOCP_MAX(max_nx, max_nu);
     char* c_ptr = (char*) memory;
-    daocp_workspace* wrk = (daocp_workspace*) c_ptr;
-
-    memset(wrk, 0, sizeof(*wrk));
-    c_ptr += sizeof(*wrk);
+    // Zero-initialize wrk
+    memset(wrk, 0, sizeof(daocp_workspace));
 
     wrk->P = (struct blasfeo_dmat*) c_ptr;
     c_ptr += N * sizeof(struct blasfeo_dmat);
@@ -718,30 +716,12 @@ void daocp_sol_memory_assign(daocp_dims* dims, daocp_sol* sol, void* memory)
     sol->lam[0] = (f64*) c_ptr; // At allocation time, lam[0] is the only initialized data pointer
 }
 
-void daocp_update_affine_terms(
-    void* ws, daocp_qp* qp, f64* x0, struct blasfeo_dvec* rq,
-    f64** lbx, f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu)
+daocp_status daocp_workspace_status(daocp_workspace* ws)
 {
-    daocp_internal_update_affine_terms((daocp_workspace*) ws, qp, x0, rq,
-                 lbx, ubx, lbu, ubu, cl, cu);
+    return ws->status;
 }
 
-void daocp_update_problem(void* ws, daocp_qp* qp,
-    f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
-    f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
-    f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,
-    u32 discard_ws)
+u32 daocp_workspace_iterations(daocp_workspace* ws)
 {
-    daocp_internal_update_problem((daocp_workspace*) ws, qp, x0, BAwt,
-        RSQrq, Cx, Cu, Dx, Du, cl, cu, d, lbx, ubx, lbu, ubu, discard_ws);
-}
-
-daocp_status daocp_workspace_status(void* ws)
-{
-    return ((daocp_workspace*) ws)->status;
-}
-
-u32 daocp_workspace_iterations(void* ws)
-{
-    return ((daocp_workspace*) ws)->iters;
+    return ws->iters;
 }

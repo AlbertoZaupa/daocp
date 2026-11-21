@@ -16,93 +16,6 @@
 #define DAOCP_PW2(x) (x)*(x)
 #define DAOCP_ZERO_TOL 1e-12
 
-typedef enum {
-    DAOCP_BOUND_X = 0,
-    DAOCP_BOUND_U = 1,
-    DAOCP_ONLY_X = 2,
-    DAOCP_ONLY_U = 3,
-    DAOCP_MIXED = 4
-} daocp_constraint_type;
-
-typedef struct {
-    u32 t;
-    u32 idx;
-    daocp_constraint_type type;
-    u32 is_upper;
-    u32 is_soft;
-} daocp_constraint;
-
-typedef struct {
-    daocp_constraint* xi2con;
-    u32** constraint_status;
-    u32 n_active;
-    u32 max_t;
-    u32 n_valid_intermediate;
-} daocp_active_set;
-
-typedef struct {
-    daocp_dims* dims;
-    daocp_status status;
-    daocp_active_set as;
-    u32 iters;
-
-    struct blasfeo_dmat* P;
-    struct blasfeo_dmat* Luu;
-    struct blasfeo_dmat* Lue;
-    struct blasfeo_dmat* Lee;
-    struct blasfeo_dmat* Ku;
-    struct blasfeo_dmat* Ke;
-    struct blasfeo_dvec* ux_lqr;
-    struct blasfeo_dvec* eta_lqr;
-    struct blasfeo_dvec* b;
-    f64** u;
-    f64** x;
-    f64** eta;
-
-    f64** lbx_wrk;
-    f64** ubx_wrk;
-    f64** lbu_wrk;
-    f64** ubu_wrk;
-    f64** lg_wrk;
-    f64** ug_wrk;
-    
-    daocp_constraint_type** contypes; 
-    u32* cnu;
-    u32* rho;
-    u32* crho;
-    u32* m;
-    u32 nx_tot;
-    u32 nu_tot;
-    u32 nb_tot;
-    u32 ng_tot;
-    u32 neta;
-
-    f64* xi;
-    f64* xis;
-    f64* p;
-    f64* ps;
-    f64* dual_linear;
-    f64* dual_intermediate;
-    f64* Ld;
-    f64* Mu;
-    f64* Me;
-    u32* xi_sign;
-    u32 W_stride;
-    u32 nH0;
-    u32 singular;
-    u32 singular_idx;
-
-    f64** J;
-    f64* H;
-    f64* h;
-    f64* tmp1;
-    f64* GEtmp;
-    f64* ABtmp;
-    struct blasfeo_dmat tmp2;
-    struct blasfeo_dvec costate0;
-    struct blasfeo_dvec costate1;
-} daocp_workspace;
-
 // Solver logic
 u32 daocp_check_x0_feasibility(daocp_workspace* wrk, daocp_qp* qp, daocp_args* args);
 void daocp_solve_dual_eqcon_qp(daocp_workspace* wrk, daocp_qp* qp);
@@ -127,14 +40,6 @@ void daocp_change_softening(daocp_workspace* wrk, u32 t, u32 idx, daocp_constrai
 u32 daocp_compute_chol_from_scratch(daocp_workspace* wrk, daocp_qp* qp);
 void daocp_compute_dual_linear_term(daocp_workspace* wrk, daocp_qp* qp);
 void daocp_reset_working_set(daocp_workspace* wrk);
-void daocp_internal_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp, 
-    f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
-    f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu);
-void daocp_internal_update_problem(daocp_workspace* wrk, daocp_qp* qp,
-    f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
-    f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
-    f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,
-    u32 discard_ws);
 
 // Riccati and lqr routines
 void daocp_solve_riccati(daocp_workspace* wrk, daocp_qp* qp);

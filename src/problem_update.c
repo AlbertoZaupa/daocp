@@ -6,7 +6,7 @@
 
 #include <internal.h>
 
-void daocp_internal_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp, 
+void daocp_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp, 
     f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
     f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu)
 {   
@@ -45,7 +45,7 @@ void daocp_internal_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp,
     wrk->as.n_valid_intermediate = 0;
 }
 
-void daocp_internal_update_problem(daocp_workspace* wrk, daocp_qp* qp,
+void daocp_update_problem(daocp_workspace* wrk, daocp_qp* qp,
     f64* x0, struct blasfeo_dmat* BAwt, struct blasfeo_dmat* RSQrq,
     f64** Cx, f64** Cu, f64** Dx, f64** Du, f64** cl, f64** cu,
     f64** d, f64** lbx, f64** ubx, f64** lbu, f64** ubu,

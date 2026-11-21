@@ -638,10 +638,10 @@ public:
 
         /**** ALLOCATE AND INITIALIZE WORKSPACE ****/
         ws_mem = malloc(daocp_workspace_memsize(&dims));
-        daocp_workspace_memory_assign(&dims, &qp, ws_mem);
+        daocp_workspace_memory_assign(&dims, &qp, &wrk, ws_mem);
         auto start = std::chrono::high_resolution_clock::now();
-        daocp_solve_riccati((daocp_workspace*) ws_mem, &qp);
-        if (qp.x0 != NULL) daocp_solve_lqr((daocp_workspace*) ws_mem, &qp); 
+        daocp_solve_riccati(&wrk, &qp);
+        if (qp.x0 != NULL) daocp_solve_lqr(&wrk, &qp); 
         auto end = std::chrono::high_resolution_clock::now();
         setup_time = std::chrono::duration<f64, std::milli>(end-start).count();
     }
@@ -711,6 +711,7 @@ private:
     daocp_args args;
     daocp_dims dims;
     daocp_qp qp;
+    daocp_workspace wrk;
 };
 
 

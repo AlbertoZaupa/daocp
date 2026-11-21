@@ -7,10 +7,9 @@
 #include <internal.h>
 
 void daocp_solve(
-    daocp_args* args, daocp_qp* qp, void* ws,
+    daocp_args* args, daocp_qp* qp, daocp_workspace* wrk,
     daocp_sol* sol
 ) {
-    daocp_workspace* wrk = (daocp_workspace*) ws;
     u32 (*selection_handle)(daocp_workspace*, daocp_qp*, daocp_args* args, daocp_constraint* ) =
         args->selection == DAOCP_SELECT_GREEDY ? daocp_selection_greedy 
         : daocp_selection_most_violated;
