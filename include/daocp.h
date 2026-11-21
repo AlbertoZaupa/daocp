@@ -82,6 +82,14 @@ typedef enum {
 void daocp_args_set_default(daocp_args* args);
 u32 daocp_qp_memsize(daocp_dims* dims);
 void daocp_qp_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory);
+void daocp_qp_memory_init(daocp_dims* dims, daocp_qp* qp, const f64* x0, const f64** A,
+    const f64** B, const f64** w, const f64** R, const f64** S, const f64** Q, const f64** r,
+    const f64** q, const f64** lbx, const f64** ubx, const f64** lbu, const f64** ubu,
+    const f64** C, const f64** cl, const f64** cu, const f64** Zbx, const f64** Zbu,
+    const f64** Zg, const f64** zbx, const f64** zbu, const f64** zg, u32** idxbx,
+    u32** idxbxe, u32** idxbu, u32** idxbue, u32** idxg, u32** idxge, u32* nbxe,
+    u32* nbue, u32* nge
+);
 u32 daocp_workspace_memsize(daocp_dims* dims);
 void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory);
 u32 daocp_sol_memsize(daocp_dims* dims);

@@ -41,6 +41,13 @@ Ql = lN(Q, N + 1)
 Ql[-1] = P.copy()
 
 # Constructing mixed constraints (normal force + pinned foot)
+# C must have the structure C = [
+#   Cu[0],
+#   ...
+#   [Cu[t], Cx[t]]
+#   ...
+#   Cx[N]
+#]
 C = []
 c_l = []
 c_u = []

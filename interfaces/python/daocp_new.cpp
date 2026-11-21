@@ -496,60 +496,15 @@ public:
             for (u32 t=0; t<N; ++t) dims.nbu[t] = 0;
         }
 
-        /**** PARSE GENERAL CONSTRAINTS ****/
+        /**** PARSE GENERAL CONSTRAINTS (must be provided as list) ****/
         Array cl_check = Array::ensure(c_l);
-        if (!c_l.is_none() && cl_check && cl_check.ndim() == 1) { // cl is a single array 
-            Array cu_check = Array::ensure(c_u);
-            Array C_check = Array::ensure(C);
-            if (!cu_check || cu_check.ndim() != 1 || !C_check || C_check.ndim() != 2)
-                throw py::value_error("when c_l is specified as a single numpy array, so must be c_u and C");
-            if (C_check.shape(1) != nu+nx)
-                throw py::value_error("C must be a (ng, nx+nu) matrix.");
-            // Check that slack penalties are valid objects.
-            Array Zg_check = Array::ensure(Zg);
-            Array zg_check = Array::ensure(zg);
-            if (!Zg_check || (Zg_check.ndim() != 1 && !Zg.is_none()))
-                throw py::value_error("Invalid Zg.");
-            if (!zg_check || (zg_check.ndim() != 1 && !zg.is_none()))
-                throw py::value_error("Invalid zg.");
-
-            // Default initialization for the slacks
-            u32 ng = C_check.shape(0);
-            Array Zg_default(ng);
-            std::fill(Zg_default.mutable_data(), Zg_default.mutable_data()+ng, f64INFINITY);
-            Array zg_default(ng);
-            std::fill(zg_default.mutable_data(), zg_default.mutable_data()+ng, 0.0);
-            
-            auto nbne_tuple = validate_and_parse_bounds(
-                cl_check, cu_check, Zg.is_none() ? Zg_default : Zg_check, 
-                zg.is_none() ? zg_default : zg_check, 
-                Zg_parsed[0], zg_parsed[0], idxg[0], idxge[0], ng
-            );
-            u32 ng_actual = std::get<0>(nbne_tuple);
-            u32 nge = std::get<1>(nbne_tuple);
-            
-            for (u32 t=0; t<N+1; ++t) this->nge[t] = nge;
-            for (u32 t=0; t<N+1; ++t) dims.ng[t] = ng_actual;
-            for (u32 t=0; t<N+1; ++t) dims.ne[t] += nge;
-            for (u32 t=1; t<N+1; ++t) {
-                idxg[t] = idxg[0]; idxge[t] = idxge[0];
-                Zg_parsed[t] = Zg_parsed[0]; zg_parsed[t] = zg_parsed[0];
-            }
-            const f64* C_data = retain_data(owned_data, C_check);
-            const f64* cl_data = retain_data(owned_data, cl_check);
-            const f64* cu_data = retain_data(owned_data, cu_check);
-            for (u32 t=0; t<N+1; ++t) {
-                C_ptr[t] = C_data;
-                cl_ptr[t] = cl_data;
-                cu_ptr[t] = cu_data;
-            }
-        } else if (!c_l.is_none()) { // c_l is a list
+        if (!c_l.is_none()) {
             if (!py::isinstance<py::sequence>(c_l))
-                throw py::value_error("c_l must be either a single numpy array or a list.");
+                throw py::value_error("c_l must be a list of 1D arrays.");
             if (!py::isinstance<py::sequence>(c_u))
-                throw py::value_error("when c_l is specified as a list, so must be c_u");
+                throw py::value_error("c_u must be a list of 1D arrays.");
             if (!py::isinstance<py::sequence>(C))
-                throw py::value_error("when c_l is specified as a list, so must be C");
+                throw py::value_error("C must be a list of 2D arrays.");
             if (!Zg.is_none() && !py::isinstance<py::sequence>(Zg))
                 throw py::value_error("quadratic slack penalties are specified incorrectly");
             if (!zg.is_none() && !py::isinstance<py::sequence>(zg))
@@ -580,8 +535,8 @@ public:
             u32 ng_max = 0;
             for (u32 t=0; t<N+1; ++t) {
                 Array tmp = Array::ensure(C_list[t]);
-                if (!tmp || tmp.ndim() != 2 || tmp.shape(1) != nx+(t!=N ? nu : 0)) 
-                    throw py::value_error("C must be a list of (ng, nx+nu) numpy arrays");
+                if (!tmp || tmp.ndim() != 2 || tmp.shape(1) != (t!=0 ? nx : 0)+(t!=N ? nu : 0)) 
+                    throw py::value_error("C must be a list of 2D arrays where C[0] has nu columns, C[N] has nx columns and the remaining have nx+nu columns");
                 if (tmp.shape(0) > ng_max) ng_max = tmp.shape(0);
             }
             // Default values for Zg and zg

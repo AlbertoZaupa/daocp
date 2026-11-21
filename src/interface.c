@@ -224,6 +224,119 @@ void daocp_qp_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory) {
     }
 }
 
+void daocp_qp_memory_init(daocp_dims* dims, daocp_qp* qp, const f64* x0, const f64** A,
+    const f64** B, const f64** w, const f64** R, const f64** S, const f64** Q, const f64** r,
+    const f64** q, const f64** lbx, const f64** ubx, const f64** lbu, const f64** ubu,
+    const f64** C, const f64** cl, const f64** cu, const f64** Zbx, const f64** Zbu,
+    const f64** Zg, const f64** zbx, const f64** zbu, const f64** zg, u32** idxbx,
+    u32** idxbxe, u32** idxbu, u32** idxbue, u32** idxg, u32** idxge, u32* nbxe,
+    u32* nbue, u32* nge
+) {
+    /*
+    This initialization routine makes the following assumptions:
+    - nx[t] and nu[t] are constant. 
+    - N >= 1.
+    - A, B, R are guaranteed to be non NULL.
+    - C is a list of the form [Cu[0], ... (Cu[t], Cx[t]) ..., Cx[N]]
+    */
+    u32 nx = dims->nx[1];
+    u32 nu = dims->nu[0];
+    u32 N = dims->N;
+
+    // x0 may be supplied as NULL
+    if (x0) memcpy(qp->x0, x0, dims->nx[1]);
+
+    // Pack A, B, w
+    for (u32 t=0; t<dims->N; ++t) {
+        blasfeo_pack_dmat(nu, nx, B[t], nu, qp->BAwt+t, 0, 0);
+        blasfeo_pack_dmat(nx, nx, A[t], nx, qp->BAwt+t, nu, 0);
+        if (w[t]) blasfeo_pack_dmat(1, nx, w[t], 1, qp->BAwt+t, nx+nu, 0);
+        else blasfeo_dgesc(1, nx, 0.0, qp->BAwt+t, nx+nu, 0);
+    }
+
+    // Pack R, S, Q, r, q
+    for (u32 t=0; t<dims->N; ++t) {
+        blasfeo_pack_dmat(nu, nu, R[t], nu, qp->RSQrq+t, 0, 0);
+        if (S[t]) blasfeo_pack_tran_dmat(nx, nu, S[t], nu, qp->RSQrq+t, nu, 0);
+        else blasfeo_dgesc(nx, nu, 0.0, qp->RSQrq+t, nu, 0);
+        if (Q[t]) blasfeo_pack_dmat(nx, nx, Q[t], nx, qp->RSQrq+t, nu, nu);
+        else blasfeo_dgesc(nx, nx, 0.0, qp->RSQrq+t, nu, nu);
+        if (r[t]) blasfeo_pack_dmat(1, nu, r[t], 1, qp->RSQrq+t, nx+nu, 0);
+        else blasfeo_dgesc(1, nu, 0.0, qp->RSQrq+t, nx+nu, 0);
+        if (q[t]) blasfeo_pack_dmat(1, nx, q[t], 1, qp->RSQrq+t, nx+nu, nu);
+        else blasfeo_dgesc(1, nx, 0.0, qp->RSQrq+t, nx+nu, nu);
+    }
+
+    // Set Dx[0] to zero (we should really make this cleaner)
+    for (u32 i=0; i<dims->ne[0]; ++i) memset(qp->Dx[0]+i*nx, 0, nx*sizeof(f64));
+
+    // Pack state bounds and corresponding equalities
+    for (u32 t=1; t<N+1; ++t) {
+        // nbx is equal to zero if no state bounds are provided
+        for (u32 i=0; i<dims->nbx[t]; ++i) qp->lbx[t][i] = lbx[t][idxbx[t][i]];
+        for (u32 i=0; i<dims->nbx[t]; ++i) qp->ubx[t][i] = ubx[t][idxbx[t][i]];
+
+        for (u32 i=0; i<nbxe[t]; ++i) qp->d[t][i] = lbx[t][idxbxe[t][i]];
+        for (u32 i=0; i<nbxe[t]; ++i) {
+            memset(qp->Dx[t]+i*nx, 0, nx*sizeof(f64));
+            memset(qp->Du[t]+i*nu, 0, nu*sizeof(f64));
+            qp->Dx[t][i*nx+idxbxe[t][i]] = 1.0;
+        }
+    }
+    // Pack input bounds
+    for (u32 t=0; t<N; ++t) {
+        // nbu is equal to zero if no input bounds are provided
+        for (u32 i=0; i<dims->nbu[t]; ++i) qp->lbu[t][i] = lbu[t][idxbu[t][i]];
+        for (u32 i=0; i<dims->nbu[t]; ++i) qp->ubu[t][i] = ubu[t][idxbu[t][i]];
+
+        for (u32 i=0; i<nbue[t]; ++i)
+            qp->d[t][(t==0?nbxe[t]:0)+i] = lbu[t][idxbue[t][i]];
+        for (u32 i=0; i<nbue[t]; ++i) {
+            if(t!=0) memset(qp->Dx[t]+i*nx, 0, nx*sizeof(f64));
+            memset(qp->Du[t]+i*nu, 0, nu*sizeof(f64));
+            qp->Du[t][i*nu+idxbue[t][i]] = 1.0;
+        } 
+    }
+    // Pack general constraints
+    for (u32 t=0; t<N+1; ++t) {
+        // ng is equal to zero if no general constraints are provided
+        for (u32 i=0; i<dims->ng[t]; ++i) qp->cl[t][i] = cl[t][idxg[t][i]];
+        for (u32 i=0; i<dims->ng[t]; ++i) qp->cu[t][i] = cu[t][idxg[t][i]];
+        
+        // State constraint row
+        if (t!=0) 
+            for (u32 i=0; i<dims->ng[t]; ++i) 
+                memcpy(qp->Cx[t]+i*nx, C[t]+i*(nx+(t!=N?nu:0)) + (t!=N?nu:0), nx*sizeof(f64));
+        
+        // Input constraint row
+        if (t!=N)
+            for (u32 i=0; i<dims->ng[t]; ++i)
+                memcpy(qp->Cu[t]+i*nu, C[t]+i*(nu+(t!=0?nx:0)), nu*sizeof(f64));
+
+        // Equality constraints from C
+        for (u32 i=0; i<nge[t]; ++i)
+            qp->d[t][(t==0?nbxe[t]:0)+(t!=N?nbue[t]:0)+i] = cl[t][idxge[t][i]];
+        for (u32 i=0; i<nge[t]; ++i) {
+            if (t!=0) memcpy(qp->Dx[t]+i*nx, C[t]+i*(nx+(t!=N?nu:0)) + (t!=N?nu:0), nx*sizeof(f64));
+            if (t!=N) memset(qp->Du[t]+i*nu, C[t]+i*(nu+(t!=0?nx:0)), nu*sizeof(f64));
+        } 
+    }
+
+    // Pack slack data
+    for (u32 t=0; t<N+1; ++t) {
+        if (t>0) {
+            memcpy(qp->Zbx[t], Zbx[t], dims->nbx[t]*sizeof(f64));
+            memcpy(qp->zbx[t], zbx[t], dims->nbx[t]*sizeof(f64));
+        }
+        if (t<N) {
+            memcpy(qp->Zbu[t], Zbu[t], dims->nbu[t]*sizeof(f64));
+            memcpy(qp->zbu[t], zbu[t], dims->nbu[t]*sizeof(f64)); 
+        }
+        memcpy(qp->Zg[t], Zg[t], dims->ng[t]*sizeof(f64));
+        memcpy(qp->zg[t], zg[t], dims->ng[t]*sizeof(f64));
+    }
+}
+
 u32 daocp_workspace_memsize(daocp_dims* dims) {
     u32 N = dims->N;
     u32 nx_tot, nu_tot, nb_tot, ng_tot, ne_tot, max_nx, max_nu;
@@ -556,9 +669,6 @@ void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory)
     wrk->as.n_valid_intermediate = 0;
     wrk->as.max_t = 0;
     wrk->singular = 0;
-
-    daocp_solve_riccati(wrk, qp);
-    daocp_solve_lqr(wrk, qp);
 }
 
 u32 daocp_sol_memsize(daocp_dims* dims)
