@@ -248,28 +248,28 @@ void daocp_qp_memory_init(daocp_dims* dims, daocp_qp* qp, const f64* x0, const f
 
     // Pack A, B, w
     for (u32 t=0; t<dims->N; ++t) {
-        blasfeo_pack_dmat(nu, nx, B[t], nu, qp->BAwt+t, 0, 0);
-        blasfeo_pack_dmat(nx, nx, A[t], nx, qp->BAwt+t, nu, 0);
-        if (w[t]) blasfeo_pack_dmat(1, nx, w[t], 1, qp->BAwt+t, nx+nu, 0);
+        blasfeo_pack_dmat(nu, nx, (f64*) B[t], nu, qp->BAwt+t, 0, 0);
+        blasfeo_pack_dmat(nx, nx, (f64*) A[t], nx, qp->BAwt+t, nu, 0);
+        if (w[t]) blasfeo_pack_dmat(1, nx, (f64*) w[t], 1, qp->BAwt+t, nx+nu, 0);
         else blasfeo_dgese(1, nx, 0.0, qp->BAwt+t, nx+nu, 0);
     }
 
     // Pack R, S, Q, r, q
     for (u32 t=0; t<dims->N; ++t) {
-        blasfeo_pack_dmat(nu, nu, R[t], nu, qp->RSQrq+t, 0, 0);
-        if (S[t]) blasfeo_pack_tran_dmat(nu, nx, S[t], nu, qp->RSQrq+t, nu, 0);
+        blasfeo_pack_dmat(nu, nu, (f64*) R[t], nu, qp->RSQrq+t, 0, 0);
+        if (S[t]) blasfeo_pack_tran_dmat(nu, nx, (f64*) S[t], nu, qp->RSQrq+t, nu, 0);
         else blasfeo_dgese(nx, nu, 0.0, qp->RSQrq+t, nu, 0);
-        if (Q[t]) blasfeo_pack_dmat(nx, nx, Q[t], nx, qp->RSQrq+t, nu, nu);
+        if (Q[t]) blasfeo_pack_dmat(nx, nx, (f64*) Q[t], nx, qp->RSQrq+t, nu, nu);
         else blasfeo_dgese(nx, nx, 0.0, qp->RSQrq+t, nu, nu);
-        if (r[t]) blasfeo_pack_dmat(1, nu, r[t], 1, qp->RSQrq+t, nx+nu, 0);
+        if (r[t]) blasfeo_pack_dmat(1, nu, (f64*) r[t], 1, qp->RSQrq+t, nx+nu, 0);
         else blasfeo_dgese(1, nu, 0.0, qp->RSQrq+t, nx+nu, 0);
-        if (q[t]) blasfeo_pack_dmat(1, nx, q[t], 1, qp->RSQrq+t, nx+nu, nu);
+        if (q[t]) blasfeo_pack_dmat(1, nx, (f64*) q[t], 1, qp->RSQrq+t, nx+nu, nu);
         else blasfeo_dgese(1, nx, 0.0, qp->RSQrq+t, nx+nu, nu);
     }
     // Last stage
-    if (Q[N]) blasfeo_pack_dmat(nx, nx, Q[N], nx, qp->RSQrq+N, 0, 0);
+    if (Q[N]) blasfeo_pack_dmat(nx, nx, (f64*) Q[N], nx, qp->RSQrq+N, 0, 0);
     else blasfeo_dgese(nx, nx, 0.0, qp->RSQrq+N, 0, 0);
-    if (q[N]) blasfeo_pack_dmat(1, nx, q[N], 1, qp->RSQrq+N, nx, 0);
+    if (q[N]) blasfeo_pack_dmat(1, nx, (f64*) q[N], 1, qp->RSQrq+N, nx, 0);
     else blasfeo_dgese(1, nx, 0.0, qp->RSQrq+N, nx, 0);
 
     // Set Dx[0] to zero (we should really make this cleaner)

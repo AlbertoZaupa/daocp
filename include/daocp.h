@@ -184,8 +184,7 @@ void daocp_sol_memory_assign(daocp_dims* dims, daocp_sol* sol, void* memory);
 
 void daocp_solve(daocp_args* args, daocp_qp* qp, daocp_workspace* ws, daocp_sol* sol);
 void daocp_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp, 
-    f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
-    f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu);
+    const f64* x0, const f64** r, const f64** q);
 void daocp_update_problem(daocp_workspace* wrk, daocp_qp* qp,
     const f64* x0, const f64** A, const f64** B, const f64** w, 
     const f64** R, const f64** S, const f64** Q, const f64** r, 

@@ -7,34 +7,23 @@
 #include <internal.h>
 
 void daocp_update_affine_terms(daocp_workspace* wrk, daocp_qp* qp, 
-    f64* x0, struct blasfeo_dvec* rq, f64** lbx, 
-    f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu)
+    const f64* x0, const f64** r, const f64** q)
 {   
     /*
-    This routine allows only to update the affine terms describing the problem.
-    (As in linear MPC)
+    This routine allows only to update x0, q and r.
     By convention, data that is not supposed to change must be associated
     to null pointers.
+    The routine assumes that nu and nx are constant.
     */
     u32 N = qp->dims.N;
-    u32* nx = qp->dims.nx;
-    u32* nu = qp->dims.nu;
+    u32 nx = qp->dims.nx[0];
+    u32 nu = qp->dims.nu[0];
     // Update x0
-    if (x0) memcpy(qp->x0, x0, nx[0]*sizeof(f64));
+    if (x0) memcpy(qp->x0, x0, nx*sizeof(f64));
     // Update cost
-    if (rq) for (u32 t=0; t<=N; ++t)
-        blasfeo_drowin(nx[t]+nu[t], 1.0, rq+t, 0, qp->RSQrq+t, nx[t]+nu[t], 0);
-    // Update bounds
-    u32* nbu = qp->dims.nbu;
-    u32* nbx = qp->dims.nbx;
-    u32* ng = qp->dims.ng;
     for (u32 t=0; t<=N; ++t) {
-        if (t>0 && lbx) memcpy(qp->lbx[t], lbx[t], nbx[t]*sizeof(f64));
-        if (t>0 && ubx) memcpy(qp->ubx[t], ubx[t], nbx[t]*sizeof(f64));
-        if (t<N && lbu) memcpy(qp->lbu[t], lbu[t], nbu[t]*sizeof(f64));
-        if (t<N && ubu) memcpy(qp->ubu[t], ubu[t], nbu[t]*sizeof(f64));
-        if (cl) memcpy(qp->cl[t], cl[t], ng[t]*sizeof(f64));
-        if (cu) memcpy(qp->cu[t], cu[t], ng[t]*sizeof(f64));
+        if (t<N && r[t]) blasfeo_pack_dmat(1, nu, (f64*) r[t], 1, qp->RSQrq+t, nx+nu, 0);
+        if (q[t]) blasfeo_pack_dmat(1, nx, (f64*) q[t], 1, qp->RSQrq+t, nx+(t<N?nu:0), t<N?nu:0);
     }
 
     if (wrk->singular) daocp_reset_working_set(wrk);
@@ -72,21 +61,21 @@ void daocp_update_problem(daocp_workspace* wrk, daocp_qp* qp,
     if (x0) memcpy(qp->x0, x0, nx*sizeof(f64));
     // Pack A, B, w
     for (u32 t=0; t<dims->N; ++t) {
-        if (B[t]) blasfeo_pack_dmat(nu, nx, B[t], nu, qp->BAwt+t, 0, 0);
-        if (A[t]) blasfeo_pack_dmat(nx, nx, A[t], nx, qp->BAwt+t, nu, 0);
-        if (w[t]) blasfeo_pack_dmat(1, nx, w[t], 1, qp->BAwt+t, nx+nu, 0);
+        if (B[t]) blasfeo_pack_dmat(nu, nx, (f64*) B[t], nu, qp->BAwt+t, 0, 0);
+        if (A[t]) blasfeo_pack_dmat(nx, nx, (f64*) A[t], nx, qp->BAwt+t, nu, 0);
+        if (w[t]) blasfeo_pack_dmat(1, nx, (f64*) w[t], 1, qp->BAwt+t, nx+nu, 0);
     }
     // Pack R, S, Q, r, q
     for (u32 t=0; t<dims->N; ++t) {
-        if (R[t]) blasfeo_pack_dmat(nu, nu, R[t], nu, qp->RSQrq+t, 0, 0);
-        if (S[t]) blasfeo_pack_tran_dmat(nu, nx, S[t], nu, qp->RSQrq+t, nu, 0);
-        if (Q[t]) blasfeo_pack_dmat(nx, nx, Q[t], nx, qp->RSQrq+t, nu, nu);
-        if (r[t]) blasfeo_pack_dmat(1, nu, r[t], 1, qp->RSQrq+t, nx+nu, 0);
-        if (q[t]) blasfeo_pack_dmat(1, nx, q[t], 1, qp->RSQrq+t, nx+nu, nu);
+        if (R[t]) blasfeo_pack_dmat(nu, nu, (f64*) R[t], nu, qp->RSQrq+t, 0, 0);
+        if (S[t]) blasfeo_pack_tran_dmat(nu, nx, (f64*) S[t], nu, qp->RSQrq+t, nu, 0);
+        if (Q[t]) blasfeo_pack_dmat(nx, nx, (f64*) Q[t], nx, qp->RSQrq+t, nu, nu);
+        if (r[t]) blasfeo_pack_dmat(1, nu, (f64*) r[t], 1, qp->RSQrq+t, nx+nu, 0);
+        if (q[t]) blasfeo_pack_dmat(1, nx, (f64*) q[t], 1, qp->RSQrq+t, nx+nu, nu);
     }
     // Last stage
-    if (Q[N]) blasfeo_pack_dmat(nx, nx, Q[N], nx, qp->RSQrq+N, 0, 0);
-    if (q[N]) blasfeo_pack_dmat(1, nx, q[N], 1, qp->RSQrq+N, nx, 0);
+    if (Q[N]) blasfeo_pack_dmat(nx, nx, (f64*) Q[N], nx, qp->RSQrq+N, 0, 0);
+    if (q[N]) blasfeo_pack_dmat(1, nx, (f64*) q[N], 1, qp->RSQrq+N, nx, 0);
 
     // Pack state bounds and corresponding equalities
     for (u32 t=1; t<N+1; ++t) {
