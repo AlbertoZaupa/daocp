@@ -1,4 +1,5 @@
 numpy<2
+control
 pybind11
 setuptools
 wheel

@@ -97,7 +97,7 @@ Examples to test and time the solver include (you can find more in `examples/pyt
 First make sure that you install the required Python dependencies:
 
 ```sh
-pip install -r examples/python/requirements.txt
+pip install -r requirements.txt
 ```
 
 Then you can just run (from the top level directory):

@@ -21,7 +21,7 @@ export PYTHONPATH := $(CURDIR)/lib:$(PYTHONPATH)
 -include config.mk
 BLASFEO_TARGET ?= GENERIC
 
-.PHONY: all pywrapper run clean
+.PHONY: all pywrapper run test clean
 
 BLASFEO := lib/libblasfeo.a
 DAOCP := lib/libdaocp.a
@@ -40,6 +40,9 @@ pywrapper: $(DAOCP)
 
 run: pywrapper
 	$(PYTHON) examples/python/di.py
+
+test: pywrapper
+	$(PYTHON) -m unittest discover -s tests -v
 
 $(DAOCP): $(BLASFEO) $(DAOCP_OBJECTS)
 	@mkdir -p $(@D)
