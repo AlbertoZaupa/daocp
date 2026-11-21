@@ -599,8 +599,11 @@ public:
         }
 
         /**** PARSE x0 ****/
-        if (x0.is_none()) x0_np = NULL;
-        else {
+        if (x0.is_none()) {
+            is_initialized = false;
+            x0_np = NULL;
+        } else {
+            is_initialized = true;
             Array x0_input = Array::ensure(x0);
             if (!x0_input || x0_input.ndim() != 1 || x0_input.shape(0) != nx)
                 throw py::value_error("x0 must be either None or a (nx,) numpy array.");
@@ -648,6 +651,7 @@ public:
         if (ws_mem) free(ws_mem);
     }
 private:
+    bool is_initialized; // x0 initialization flag
     // Constraint parsing information
     std::vector<vecu32> idxbx;
     std::vector<vecu32> idxbxe;
