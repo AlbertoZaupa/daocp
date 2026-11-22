@@ -262,6 +262,7 @@ void daocp_retrieve_dynamics_multipliers(daocp_qp* qp, daocp_workspace* wrk, dao
     u32* nx = dims->nx;
     u32* nu = dims->nu;
     u32* nbx = dims->nbx;
+    u32* nbu = dims->nbu;
     u32* ng = dims->ng;
     u32* ne = dims->ne;
 
@@ -275,7 +276,7 @@ void daocp_retrieve_dynamics_multipliers(daocp_qp* qp, daocp_workspace* wrk, dao
     // Don't add dual contribution if problem is infeasible.
     if (wrk->status != DAOCP_INFEASIBLE) {
         // General constraints contribution.
-        daocp_fma_mv_t(sol->pi[N-1].pa, qp->Cx[N], sol->lam[N], nx[N], ng[N], nx[N]);
+        daocp_fma_mv_t(sol->pi[N-1].pa, qp->Cx[N], sol->lam[N]+nbx[N], nx[N], ng[N], nx[N]);
         // Equality constraints contribution
         daocp_fma_mv_t(sol->pi[N-1].pa, qp->Dx[N], sol->eta[N], nx[N], ne[N], nx[N]);
         // State bounds contribution
@@ -287,9 +288,9 @@ void daocp_retrieve_dynamics_multipliers(daocp_qp* qp, daocp_workspace* wrk, dao
     for (i32 t=N-1; t>=1; --t) {
         // pi[t] = A[t]' pi[t+1] + Q[t] x[t] + S[t]' u[t] + q[t] 
         //        + Cx[t]'\lam_g[t] + Dx[t]'\eta[t] + \lam_bx[t]
-        blasfeo_drowex(nx[t], 1.0, qp->RSQrq+t, nx[t], 0, p, 0);
+        blasfeo_drowex(nx[t], 1.0, qp->RSQrq+t, nu[t]+nx[t], nu[t], p, 0);
         blasfeo_dgemv_n(nx[t], nx[t+1], 1.0, qp->BAwt+t, nu[t], 0, sol->pi+t,
-                        0, 1.0, p, nu[t], sol->pi+t-1, 0);
+                        0, 1.0, p, 0, sol->pi+t-1, 0);
         blasfeo_dsymv_l(nx[t], 1.0, qp->RSQrq+t, nu[t], nu[t], sol->ux+t,
                         nu[t], 1.0, sol->pi+t-1, 0, sol->pi+t-1, 0);
         blasfeo_dgemv_n(nx[t], nu[t], 1.0, qp->RSQrq+t, nu[t], 0, sol->ux+t,
@@ -299,13 +300,15 @@ void daocp_retrieve_dynamics_multipliers(daocp_qp* qp, daocp_workspace* wrk, dao
         if (wrk->status == DAOCP_INFEASIBLE) continue;
 
         // General constraints contribution.
-        daocp_fma_mv_t(sol->pi[t-1].pa, qp->Cx[t], sol->lam[t], nx[t], ng[t], nx[t]);
+        u32 lam_offset = nbx[t]+nbu[t];
+        daocp_fma_mv_t(sol->pi[t-1].pa, qp->Cx[t], sol->lam[t]+lam_offset, nx[t], ng[t], nx[t]);
         // Equality constraints contribution
         daocp_fma_mv_t(sol->pi[t-1].pa, qp->Dx[t], sol->eta[t], nx[t], ne[t], nx[t]);
         // State bounds contribution
+        lam_offset = nbu[t];
         for (u32 i=0; i<nbx[t]; ++i) {
             u32 x_idx = qp->idxbx[t][i];
-            sol->pi[t-1].pa[x_idx] += sol->lam[t][i];
+            sol->pi[t-1].pa[x_idx] += sol->lam[t][lam_offset + i];
         }
     }
 }

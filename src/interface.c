@@ -101,8 +101,6 @@ void daocp_qp_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory) {
     u32 N = dims->N;
     char* c_ptr = (char*) memory;
 
-    qp->dims = *dims;
-
     qp->BAwt = (struct blasfeo_dmat*) c_ptr; c_ptr += N*sizeof(struct blasfeo_dmat);
     qp->RSQrq = (struct blasfeo_dmat*) c_ptr; c_ptr += (N+1)*sizeof(struct blasfeo_dmat);
 
@@ -223,9 +221,10 @@ void daocp_qp_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory) {
         c_ptr += blasfeo_memsize_dmat(nv + 1, nv);
     }
 
-    // Initialize dims->nc_tot
+    // Initialize dims->nc_tot and copy dims
     dims->nc_tot = 0;
     for (u32 t=0; t<=dims->N; ++t) dims->nc_tot += dims->nbu[t] + dims->nbx[t] + dims->ng[t] + dims->ne[t];
+    qp->dims = *dims;
 }
 
 void daocp_qp_memory_init(daocp_dims* dims, daocp_qp* qp, const f64* x0, const f64** A,
