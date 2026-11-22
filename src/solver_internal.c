@@ -930,7 +930,7 @@ void daocp_change_softening(daocp_workspace* wrk, u32 t, u32 idx, daocp_constrai
     wrk->as.constraint_status[t][2*daocp_constraint_idx(wrk, t, idx, type) + 1] = soft_status;
 }
 
-void daocp_retrieve_sol(daocp_workspace* wrk, daocp_sol* sol) {
+void daocp_retrieve_sol(daocp_qp* qp, daocp_workspace* wrk, daocp_sol* sol) {
     daocp_dims* dims = wrk->dims;
 
     // Retrieve primal solution
@@ -948,18 +948,9 @@ void daocp_retrieve_sol(daocp_workspace* wrk, daocp_sol* sol) {
     v.pa = wrk->x[dims->N];
     blasfeo_daxpy(dims->nx[dims->N], 1.0, &v, 0, wrk->ux_lqr+dims->N, 0, sol->ux+dims->N, 0);
 
-    // Retrieve dual solution. sol->eta and sol->lam pointers are either un-initialized,
-    // or the following assignments remain valid.
-    u32 nc_tot = 0; 
-    for (u32 t=0; t<=dims->N; ++t) nc_tot += dims->nbu[t] + dims->nbx[t] + dims->ng[t] + dims->ne[t];
-    // Set dual solution to 0
-    memset(sol->lam[0], 0, nc_tot*sizeof(f64));
-    // Initialize pointers
-    sol->eta[0] = sol->lam[0] + dims->ng[0] + dims->nbu[0] + dims->nbx[0];
-    for (u32 t=1; t<=dims->N; ++t) {
-        sol->lam[t] = sol->eta[t-1] + dims->ne[t-1];
-        sol->eta[t] = sol->lam[t] + dims->ng[t] + dims->nbu[t] + dims->nbx[t];
-    }
+    // Set dual solution to 0. All multiplier storage is contiguous
+    // starting from sol->lam[0].
+    memset(sol->lam[0], 0, dims->nc_tot*sizeof(f64));
     // Retrieve inequality multipliers.
     for (u32 i=0; i<wrk->as.n_active; ++i) {
         daocp_constraint* c = wrk->as.xi2con + i;
@@ -971,6 +962,8 @@ void daocp_retrieve_sol(daocp_workspace* wrk, daocp_sol* sol) {
     }
     // Retrieve equality multipliers.
     daocp_reconstruct_eqcon_dual(wrk, sol);
+    // Retrieve dynamics multipliers.
+    daocp_retrieve_dynamics_multipliers(qp, wrk, sol);
 }
 
 // Compute the dual linear term from the problem data

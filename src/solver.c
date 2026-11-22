@@ -76,5 +76,5 @@ void daocp_solve(
         wrk->iters = args->max_iter;
     }
 
-    daocp_retrieve_sol(wrk, sol);
+    daocp_retrieve_sol(qp, wrk, sol);
 }

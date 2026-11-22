@@ -21,6 +21,7 @@ typedef struct {
     u32* nbx;
     u32* ng;
     u32* ne;
+    u32 nc_tot;
 } daocp_dims;
 
 // QP data in the format accepted by the solver.
@@ -55,6 +56,7 @@ typedef struct {
     struct blasfeo_dvec* ux;
     f64** eta;
     f64** lam;
+    struct blasfeo_dvec* pi;
 } daocp_sol;
 
 // Constraint selection heuristic

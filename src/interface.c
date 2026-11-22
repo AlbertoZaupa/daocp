@@ -222,6 +222,10 @@ void daocp_qp_memory_assign(daocp_dims* dims, daocp_qp* qp, void* memory) {
         blasfeo_create_dmat(nv + 1, nv, qp->RSQrq + t, c_ptr);
         c_ptr += blasfeo_memsize_dmat(nv + 1, nv);
     }
+
+    // Initialize dims->nc_tot
+    dims->nc_tot = 0;
+    for (u32 t=0; t<=dims->N; ++t) dims->nc_tot += dims->nbu[t] + dims->nbx[t] + dims->ng[t] + dims->ne[t];
 }
 
 void daocp_qp_memory_init(daocp_dims* dims, daocp_qp* qp, const f64* x0, const f64** A,
@@ -679,11 +683,14 @@ void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspa
 u32 daocp_sol_memsize(daocp_dims* dims)
 {
     u32 N = dims->N;
-    // primal solution
+    // primal solution and dynamics multipliers
     size_t size = (size_t) (N + 1) * sizeof(struct blasfeo_dvec);
+    size += N*sizeof(struct blasfeo_dvec);
     size += DAOCP_MEMORY_ALIGNMENT - 1;
-    for (u32 t = 0; t <= N; ++t)
+    for (u32 t = 0; t <= N; ++t) {
         size += blasfeo_memsize_dvec(dims->nu[t] + dims->nx[t]);
+        if (t<N) size += blasfeo_memsize_dvec(dims->nx[t+1]);
+    }
 
     // Dual solution
     size += 2*(N+1)*sizeof(f64*);
@@ -699,21 +706,34 @@ void daocp_sol_memory_assign(daocp_dims* dims, daocp_sol* sol, void* memory)
     u32 N = dims->N;
     char* c_ptr = (char*) memory;
 
-    // Primal solution
+    // Primal solution and dynamics multipliers
     sol->ux = (struct blasfeo_dvec*) c_ptr;
     c_ptr += (N + 1) * sizeof(struct blasfeo_dvec);
+    sol->pi = (struct blasfeo_dvec*) c_ptr;
+    c_ptr += N*sizeof(struct blasfeo_dvec);
     c_ptr = daocp_align_memory(c_ptr);
 
     for (u32 t = 0; t <= N; ++t) {
         u32 nv = dims->nu[t] + dims->nx[t];
         blasfeo_create_dvec(nv, sol->ux + t, c_ptr);
         c_ptr += blasfeo_memsize_dvec(nv);
+        if (t<N) {
+            blasfeo_create_dvec(dims->nx[t+1], sol->pi+t, c_ptr);
+            c_ptr += blasfeo_memsize_dvec(dims->nx[t+1]);
+        }
     }
 
     // Dual solution
+    u32 nctot = 0;
+    for (u32 t=0; t<=N; ++t) nctot += dims->nbu[t] + dims->nbx[t] + dims->ng[t] + dims->ne[t];
     sol->eta = (f64**) c_ptr; c_ptr += (N+1)*sizeof(f64*);
     sol->lam = (f64**) c_ptr; c_ptr += (N+1)*sizeof(f64*);
-    sol->lam[0] = (f64*) c_ptr; // At allocation time, lam[0] is the only initialized data pointer
+    sol->lam[0] = (f64*) c_ptr; c_ptr += nctot*sizeof(f64);
+    sol->eta[0] = sol->lam[0] + dims->ng[0] + dims->nbu[0] + dims->nbx[0];
+    for (u32 t=1; t<=dims->N; ++t) {
+        sol->lam[t] = sol->eta[t-1] + dims->ne[t-1];
+        sol->eta[t] = sol->lam[t] + dims->ng[t] + dims->nbu[t] + dims->nbx[t];
+    }
 }
 
 daocp_status daocp_workspace_status(daocp_workspace* ws)

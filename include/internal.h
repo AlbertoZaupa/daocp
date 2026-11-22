@@ -27,7 +27,7 @@ void daocp_add_to_working_set(daocp_workspace* wrk, daocp_qp* qp, daocp_constrai
 void daocp_remove_from_working_set(daocp_workspace* wrk, daocp_qp* qp, u32 xi_idx);
 u32 daocp_get_descent_dir(daocp_workspace* wrk, daocp_qp* qp);
 u32 daocp_check_infeasibility_from_descent_dir(daocp_workspace* wrk);
-void daocp_retrieve_sol(daocp_workspace* wrk, daocp_sol* sol);
+void daocp_retrieve_sol(daocp_qp* qp, daocp_workspace* wrk, daocp_sol* sol);
 u32 daocp_constraint_idx(daocp_workspace* wrk, u32 t, u32 idx, daocp_constraint_type type);
 u32 daocp_get_xi_idx(daocp_workspace* wrk, daocp_constraint* constr);
 u32 daocp_is_active(daocp_workspace* wrk, u32 t, u32 idx, daocp_constraint_type type);
@@ -45,6 +45,7 @@ void daocp_reset_working_set(daocp_workspace* wrk);
 void daocp_solve_riccati(daocp_workspace* wrk, daocp_qp* qp);
 void daocp_solve_lqr(daocp_workspace* wrk, daocp_qp* qp);
 void daocp_reconstruct_eqcon_dual(daocp_workspace* wrk, daocp_sol* sol);
+void daocp_retrieve_dynamics_multipliers(daocp_qp* qp, daocp_workspace* wrk, daocp_sol* sol);
 
 // Linear algebra and various utils
 #define DAOCP_TRSVLQR(vu, ve, Luu, Lue, Lee, nu, rho) { \

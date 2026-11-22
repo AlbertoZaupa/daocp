@@ -201,6 +201,10 @@ struct SolveInfo {
 struct SolveResult {
     py::array x;
     py::array u;
+    py::array lam_bx;
+    py::array lam_bu;
+    py::list lam_g;
+    py::array pi;
     SolveInfo info;
 };
 
@@ -845,17 +849,67 @@ public:
         u32 nx = dims.nx[0];
         u32 nu = dims.nu[0];
         u32 N = dims.N;
-        py::array_t<f64> x({static_cast<py::ssize_t>(N),
-                               static_cast<py::ssize_t>(nx)});
-        py::array_t<f64> u({static_cast<py::ssize_t>(N),
-                               static_cast<py::ssize_t>(nu)});
+        py::array_t<f64> x({N, nx});
+        py::array_t<f64> u({N, nu});
+        py::array_t<f64> lam_bx({N, nx});
+        py::array_t<f64> lam_bu({N, nu});
+        py::list lam_g;
+        py::array_t<f64> pi({N, nx});
+
+        // Retrieve x, u
         for (u32 t=0; t<N; ++t)
             std::copy_n(sol.ux[t].pa, nu, u.mutable_data() + t*nu);
         for (u32 t=1; t<=N; ++t)
             std::copy_n(sol.ux[t].pa+(t!=N?nu:0), nx, x.mutable_data() + (t-1)*nx);
+        
+        // retrieve bounds multipliers
+        for (u32 t=0; t<N; ++t) {
+            f64* lambx_data = lam_bx.mutable_data()+t*nx;
+            f64* lambu_data = lam_bu.mutable_data()+t*nu;
+            memset(lambx_data, 0, nx*sizeof(f64));
+            memset(lambu_data, 0, nu*sizeof(f64));
+            // Inequality bx constraints
+            for (u32 i=0; i<idxbx[t+1].size(); ++i)
+                lambx_data[idxbx[t+1][i]] = 
+                    sol.lam[t+1][(t<N-1?dims.nbu[t+1]:0)+i]; // DAOCP's lam[t] is [lam_bu[t]; lam_bx[t]; lam_g[t]]
+            // Equality bx constraints
+            for (u32 i=0; i<idxbxe[t+1].size(); ++i)
+                lambx_data[idxbxe[t+1][i]] = sol.eta[t+1][i];
+            
+            // Inequality bu constraints
+            for (u32 i=0; i<idxbu[t].size(); ++i)
+                lambu_data[idxbu[t][i]] = sol.lam[t][i];
+            // Equality bu constraints
+            for (u32 i=0; i<idxbue[t].size(); ++i)
+                lambu_data[idxbue[t][i]] = 
+                    sol.eta[t][(t>0?nbxe[t]:0)+i]; // qp_init stacks equalities in the form [bxe[t]; bue[t]; ge[t]]
+        }
+
+        // Retrieve general constraints multipliers
+        for (u32 t=0; t<N+1; ++t) {
+            py::array_t<f64> lamg_out(C_rows[t]);
+            lam_g.append(lamg_out);
+            f64* lamg_data = lamg_out.mutable_data();
+            memset(lamg_data, 0, C_rows[t]*sizeof(f64));
+            u32 lam_offset = (t>0?dims.nbx[t]:0) + (t<N?dims.nbu[t]:0);
+            u32 eta_offset = (t>0?nbxe[t]:0) + (t<N?nbue[t]:0);
+            // Inequalities
+            for (u32 i=0; i<idxg[t].size(); ++i)
+                lamg_data[idxg[t][i]] = sol.lam[t][lam_offset+i];
+            // Equalities
+            for (u32 i=0; i<idxge[t].size(); ++i)
+                lamg_data[idxge[t][i]] = sol.eta[t][eta_offset+i];
+        }
+
+        // Retrieve dynamics multipliers
+        for (u32 t=0; t<N; ++t)
+            std::copy_n(sol.pi[t].pa, nx, pi.mutable_data() + t*nx);
+
         const daocp_status status = wrk.status;
         const u32 iterations = wrk.iters;
-        return {std::move(x), std::move(u), {status_string(status), iterations, time}};
+        return {std::move(x), std::move(u), std::move(lam_bx), std::move(lam_bu),
+            std::move(lam_g), std::move(pi),
+            {status_string(status), iterations, time}};
     }
 
     ~OCPsolver() {
@@ -947,6 +1001,10 @@ PYBIND11_MODULE(daocp, module) {
     py::class_<SolveResult>(module, "SolveResult")
         .def_readonly("x", &SolveResult::x)
         .def_readonly("u", &SolveResult::u)
+        .def_readonly("lam_bx", &SolveResult::lam_bx)
+        .def_readonly("lam_bu", &SolveResult::lam_bu)
+        .def_readonly("lam_g", &SolveResult::lam_g)
+        .def_readonly("pi", &SolveResult::pi)
         .def_readonly("info", &SolveResult::info);
     py::class_<OCPsolver>(module, "OCPsolver")
         .def(py::init<py::object, py::object, py::object, py::object, py::object,
