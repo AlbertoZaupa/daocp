@@ -1028,7 +1028,7 @@ PYBIND11_MODULE(daocp, module) {
              py::arg("Zbx") = py::none(), py::arg("Zbu") = py::none(),
              py::arg("Zg") = py::none(), py::arg("zbx") = py::none(),
              py::arg("zbu") = py::none(), py::arg("zg") = py::none(),
-             py::arg("check_cost") = false, py::arg("detect_constr_sparisty") = true)
+             py::arg("check_cost") = false, py::arg("detect_constr_sparsity") = true)
         .def_readonly("setup_time", &OCPsolver::setup_time)
         .def("solve", &OCPsolver::solve)
         .def("update", &OCPsolver::update_affine_terms,
