@@ -177,10 +177,10 @@ void daocp_qp_memory_init(daocp_dims* dims, daocp_qp* qp, const f64* x0, const f
     const f64** C, const f64** cl, const f64** cu, const f64** Zbx, const f64** Zbu,
     const f64** Zg, const f64** zbx, const f64** zbu, const f64** zg, u32** idxbx,
     u32** idxbxe, u32** idxbu, u32** idxbue, u32** idxg, u32** idxge, u32* nbxe,
-    u32* nbue, u32* nge
+    u32* nbue, u32* nge 
 );
 u32 daocp_workspace_memsize(daocp_dims* dims);
-void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspace* wrk, void* memory);
+void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspace* wrk, void* memory, u32 detect_constr_sparsity);
 u32 daocp_sol_memsize(daocp_dims* dims);
 void daocp_sol_memory_assign(daocp_dims* dims, daocp_sol* sol, void* memory);
 

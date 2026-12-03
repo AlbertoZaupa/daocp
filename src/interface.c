@@ -459,7 +459,7 @@ static daocp_constraint_type daocp_constraint_type_at(
     return DAOCP_ONLY_X;
 }
 
-void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspace* wrk, void* memory)
+void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspace* wrk, void* memory, u32 detect_constr_sparsity)
 {
     u32 N = dims->N;
     u32 nx_tot, nu_tot, nb_tot, ng_tot, ne_tot, max_nx, max_nu;
@@ -598,7 +598,7 @@ void daocp_workspace_memory_assign(daocp_dims* dims, daocp_qp* qp, daocp_workspa
         wrk->contypes[t] = (daocp_constraint_type*) c_ptr;
         c_ptr += (size_t) dims->ng[t] * sizeof(daocp_constraint_type);
         for (u32 i = 0; i < dims->ng[t]; ++i)
-            wrk->contypes[t][i] = daocp_constraint_type_at(dims, qp, t, i);
+            wrk->contypes[t][i] = detect_constr_sparsity ? daocp_constraint_type_at(dims, qp, t, i) : DAOCP_MIXED;
     }
 
     for (u32 t = 0; t <= N; ++t) {

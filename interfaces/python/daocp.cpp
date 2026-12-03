@@ -232,7 +232,7 @@ public:
               py::object greedy, py::object pr_tol, py::object du_tol,
               py::object Zbx, py::object Zbu, py::object Zg,
               py::object zbx, py::object zbu, py::object zg,
-              bool check_cost)
+              bool check_cost, bool detect_constr_sparsity)
     {   
         /**** PARSE ARGUMENTS ****/
         daocp_args_set_default(&args);
@@ -696,12 +696,12 @@ public:
                 Zbu_ptr.data(), Zg_ptr.data(), zbx_ptr.data(), zbu_ptr.data(),
                 zg_ptr.data(), idxbx_ptr.data(), idxbxe_ptr.data(), idxbu_ptr.data(),
                 idxbue_ptr.data(), idxg_ptr.data(), idxge_ptr.data(), nbxe.data(),
-                nbue.data(), nge.data()
+                nbue.data(), nge.data() 
         );
 
         /**** ALLOCATE AND INITIALIZE WORKSPACE ****/
         ws_mem = malloc(daocp_workspace_memsize(&dims));
-        daocp_workspace_memory_assign(&dims, &qp, &wrk, ws_mem);
+        daocp_workspace_memory_assign(&dims, &qp, &wrk, ws_mem, (u32) detect_constr_sparsity);
         auto start = std::chrono::high_resolution_clock::now();
         daocp_solve_riccati(&wrk, &qp);
         if (qp.x0 != NULL) daocp_solve_lqr(&wrk, &qp); 
@@ -1014,7 +1014,7 @@ PYBIND11_MODULE(daocp, module) {
                       py::object, u32,
                       py::object, py::object, py::object, py::object,
                       py::object, py::object, py::object,
-                      py::object, py::object, py::object, bool>(),
+                      py::object, py::object, py::object, bool, bool>(),
              py::arg("A"), py::arg("B"), py::arg("w") = py::none(),
              py::arg("Q") = py::none(), py::arg("R"),
              py::arg("S") = py::none(), py::arg("q") = py::none(), py::arg("r") = py::none(),
@@ -1028,7 +1028,7 @@ PYBIND11_MODULE(daocp, module) {
              py::arg("Zbx") = py::none(), py::arg("Zbu") = py::none(),
              py::arg("Zg") = py::none(), py::arg("zbx") = py::none(),
              py::arg("zbu") = py::none(), py::arg("zg") = py::none(),
-             py::arg("check_cost") = false)
+             py::arg("check_cost") = false, py::arg("detect_constr_sparisty") = true)
         .def_readonly("setup_time", &OCPsolver::setup_time)
         .def("solve", &OCPsolver::solve)
         .def("update", &OCPsolver::update_affine_terms,
