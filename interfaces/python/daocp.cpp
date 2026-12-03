@@ -231,7 +231,8 @@ public:
               py::object x0, u32 N, py::object max_iter,
               py::object greedy, py::object pr_tol, py::object du_tol,
               py::object Zbx, py::object Zbu, py::object Zg,
-              py::object zbx, py::object zbu, py::object zg)
+              py::object zbx, py::object zbu, py::object zg,
+              bool check_cost)
     {   
         /**** PARSE ARGUMENTS ****/
         daocp_args_set_default(&args);
@@ -344,7 +345,7 @@ public:
         COMPLEMENTS R[t] + B[t]'P[t+1]B[t] ARE POSITIVE DEFINITE. 
         WE'LL SOON DO THAT.
         ************/
-        validate_cost_data(owned_data, R, "R", nu, nu, false, true, true, true, R_ptr, N);
+        validate_cost_data(owned_data, R, "R", nu, nu, false, true, true, check_cost, R_ptr, N);
         validate_cost_data(owned_data, Q, "Q", nx, nx, false, false, true, false, Q_ptr, N+1);
         validate_cost_data(owned_data, S, "S", nx, nu, false, false, false, false, S_ptr, N);
         validate_cost_data(owned_data, r, "r", nu, 0, true, false, false, false, r_ptr, N);
@@ -1013,7 +1014,7 @@ PYBIND11_MODULE(daocp, module) {
                       py::object, u32,
                       py::object, py::object, py::object, py::object,
                       py::object, py::object, py::object,
-                      py::object, py::object, py::object>(),
+                      py::object, py::object, py::object, bool>(),
              py::arg("A"), py::arg("B"), py::arg("w") = py::none(),
              py::arg("Q") = py::none(), py::arg("R"),
              py::arg("S") = py::none(), py::arg("q") = py::none(), py::arg("r") = py::none(),
@@ -1026,7 +1027,8 @@ PYBIND11_MODULE(daocp, module) {
              py::arg("du_tol") = py::none(),
              py::arg("Zbx") = py::none(), py::arg("Zbu") = py::none(),
              py::arg("Zg") = py::none(), py::arg("zbx") = py::none(),
-             py::arg("zbu") = py::none(), py::arg("zg") = py::none())
+             py::arg("zbu") = py::none(), py::arg("zg") = py::none(),
+             py::arg("check_cost") = false)
         .def_readonly("setup_time", &OCPsolver::setup_time)
         .def("solve", &OCPsolver::solve)
         .def("update", &OCPsolver::update_affine_terms,
